@@ -73,5 +73,3 @@
 
 sync:
     remote: "git+https://github.com/jr2804/skillsets-mcp.git"
-
-# remote: "git+https://github.com/jr2804/beads-sdo-skills-mcp.git"
