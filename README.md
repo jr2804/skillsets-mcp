@@ -85,7 +85,8 @@ configuration is discovered — closest first — and every file that exists is 
 Within each `config.toml` level, its local variants (`.config.local.toml`,
 `config.local.toml`, `.config.toml`) are read first when present. `conf.d/*.toml`
 files load in reverse alphabetical order, so the alphabetically last file wins.
-Parent directories and `/etc/skillsets` are not searched: the list above is complete.
+Parent directories and `/etc/skillsets` are not searched, and `XDG_CONFIG_HOME` is
+ignored: the user layer is always `~/.config/skillsets`. The list above is complete.
 
 Groups from every file join one pool; defining the same group twice is an error. When
 several files define `[skillset]`, the closest one wins and `check` lists the
@@ -169,10 +170,10 @@ skillsets-mcp --install-completion
 
 ```bash
 mise dev        # uv sync -U --dev --all-extras --all-groups
-mise test       # uv run pytest (both packages, 100 % coverage gate)
+mise test       # uv run pytest (100 % coverage gate)
 mise lint       # ruff check --fix --unsafe-fixes
-mise typecheck  # ty check src/ tests/ packages/   (in neither `mise all` nor CI)
-mise spell      # codespell src/ tests/ packages/
+mise typecheck  # ty check src/ tests/   (in neither `mise all` nor CI)
+mise spell      # codespell src/ tests/
 mise format     # pyreorder + ruff format + ruff import sort
 mise all        # test + lint + spell + format + format-md + docs
 ```

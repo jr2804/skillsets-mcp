@@ -14,7 +14,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "config-hierarchy>=2026.12.3",
+    "config-hierarchy>=2026.12.4",
     "cyclopts>=5.0.0",
     "fastmcp>=4.2.0",
 ]

@@ -15,19 +15,16 @@ from skillsets_mcp.sources import SkillSource, parse_source
 
 CONFIG_ENV = "SKILLSETS_CONFIG"
 CONFIG_NAME = "config.toml"
-CONF_D = "conf.d"
-PROJECT_DIR = Path(".config") / "skillsets"
-GLOBAL_DIR = Path(".config") / "skillsets"
+APP_NAME = "skillsets"
+GLOBAL_DIR = Path(".config") / APP_NAME
 PROJECT_FILES = ("skillsets.local.toml", ".skillsets.toml")
 
-HIERARCHY = Hierarchy(
-    project_dir=PROJECT_DIR,
-    user_dir=GLOBAL_DIR,
+HIERARCHY = Hierarchy.for_app(
+    APP_NAME,
+    system_root=None,
     project_files=PROJECT_FILES,
-    system_dir=None,
-    entry=CONFIG_NAME,
-    dropins=CONF_D,
     search_parents=False,
+    use_xdg=False,
 )
 
 

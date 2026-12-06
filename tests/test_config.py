@@ -69,6 +69,16 @@ def test_config_paths_discovery(tmp_path: Path) -> None:
     assert discover_config(cwd, home) == [local, dot, main, conf_b, conf_a, global_main, global_conf]
 
 
+def test_config_paths_use_the_home_directory_not_xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cwd = tmp_path / "project"
+    home = tmp_path / "home"
+    xdg = tmp_path / "xdg"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    expected = write(home / ".config" / "skillsets" / "config.toml", VALID)
+    write(xdg / "skillsets" / "config.toml", VALID)
+    assert config_paths(cwd=cwd, home=home) == [expected]
+
+
 def test_config_paths_discovery_honours_local_entry_variants(tmp_path: Path) -> None:
     cwd = tmp_path / "project"
     home = tmp_path / "home"

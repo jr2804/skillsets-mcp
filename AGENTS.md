@@ -149,7 +149,10 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
 15. **Config discovery is an external package.** `config-hierarchy` (PyPI, import
     `config_hierarchy`, source `jr2804/config-hierarchy`) owns discovery, `--config`
     expansion and table merging/overlay. Do not vendor or reimplement it here;
-    `src/skillsets_mcp/config.py` only interprets `[groups]` and `[skillset]`.
+    `src/skillsets_mcp/config.py` only interprets `[groups]` and `[skillset]`. It uses
+    `Hierarchy.for_app(..., system_root=None, search_parents=False, use_xdg=False)`
+    to keep the documented six-level layout; turning on parent, system or XDG
+    discovery is a deliberate behavior change, not a refactor.
 
 ## Child DOX Index
 
