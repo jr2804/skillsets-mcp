@@ -82,14 +82,19 @@ configuration is discovered — closest first — and every file that exists is 
 5. `~/.config/skillsets/config.toml`
 6. `~/.config/skillsets/conf.d/*.toml`
 
+Within each `config.toml` level, its local variants (`.config.local.toml`,
+`config.local.toml`, `.config.toml`) are read first when present. `conf.d/*.toml`
+files load in reverse alphabetical order, so the alphabetically last file wins.
+Parent directories and `/etc/skillsets` are not searched: the list above is complete.
+
 Groups from every file join one pool; defining the same group twice is an error. When
 several files define `[skillset]`, the closest one wins and `check` lists the
 overridden ones. `groups` may be omitted, in which case the skillset uses every group;
 `name` defaults to the file stem, `title` to the name.
 
 `--config` (repeatable) or `SKILLSETS_CONFIG` replaces discovery with the given files
-or directories; a directory expands to its `config.toml`, every sibling `*.toml` and
-`conf.d/*.toml`.
+or directories; a directory expands to its `config.toml` and local variants, every
+sibling `*.toml`, and `conf.d/*.toml`, with the same reverse-alphabetical ordering.
 
 ## Sync, then serve
 
@@ -201,9 +206,6 @@ skillsets-mcp/
 ├── .agents/                    # DOX state files (onboarding, policies, history)
 ├── docs/                       # Zensical documentation
 ├── examples/                   # reference skillsets (etsi, 3gpp, itut)
-├── packages/config-hierarchy/  # generic TOML discovery/merge/overlay
-│   ├── src/config_hierarchy/
-│   └── tests/
 ├── src/skillsets_mcp/
 │   ├── __about__.py            # version metadata
 │   ├── config.py               # groups + skillset interpretation
@@ -221,11 +223,11 @@ skillsets-mcp/
 └── README.md
 ```
 
-The workspace member `packages/config-hierarchy` (published as `config-hierarchy`) owns the generic mechanics -
-discovering the mise-style hierarchy, expanding `--config` paths, merging tables and
-reporting duplicates/overrides. It has no FastMCP or `skillsets_mcp` imports, so it can
-be published on its own; `src/skillsets_mcp/config.py` only interprets `[groups]` and
-`[skillset]`.
+The external [`config-hierarchy`](https://pypi.org/project/config-hierarchy/) package
+owns the generic mechanics — discovering the mise-style hierarchy, expanding
+`--config` paths, merging tables and reporting duplicates/overrides. It has no FastMCP
+or `skillsets_mcp` imports and is published on its own;
+`src/skillsets_mcp/config.py` only interprets `[groups]` and `[skillset]`.
 
 ## Tech Stack
 

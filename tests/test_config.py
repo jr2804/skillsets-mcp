@@ -65,8 +65,19 @@ def test_config_paths_discovery(tmp_path: Path) -> None:
     conf_a = write(cwd / ".config" / "skillsets" / "conf.d" / "a.toml", VALID)
     global_main = write(home / ".config" / "skillsets" / "config.toml", VALID)
     global_conf = write(home / ".config" / "skillsets" / "conf.d" / "x.toml", VALID)
-    assert config_paths(cwd=cwd, home=home) == [local, dot, main, conf_a, conf_b, global_main, global_conf]
-    assert discover_config(cwd, home) == [local, dot, main, conf_a, conf_b, global_main, global_conf]
+    assert config_paths(cwd=cwd, home=home) == [local, dot, main, conf_b, conf_a, global_main, global_conf]
+    assert discover_config(cwd, home) == [local, dot, main, conf_b, conf_a, global_main, global_conf]
+
+
+def test_config_paths_discovery_honours_local_entry_variants(tmp_path: Path) -> None:
+    cwd = tmp_path / "project"
+    home = tmp_path / "home"
+    directory = cwd / ".config" / "skillsets"
+    hidden_local = write(directory / ".config.local.toml", VALID)
+    local = write(directory / "config.local.toml", VALID)
+    hidden = write(directory / ".config.toml", VALID)
+    main = write(directory / "config.toml", VALID)
+    assert config_paths(cwd=cwd, home=home) == [hidden_local, local, hidden, main]
 
 
 def test_config_paths_no_configuration(tmp_path: Path) -> None:

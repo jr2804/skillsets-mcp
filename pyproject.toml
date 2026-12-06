@@ -14,7 +14,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "config-hierarchy",
+    "config-hierarchy>=2026.12.3",
     "cyclopts>=5.0.0",
     "fastmcp>=4.2.0",
 ]
@@ -47,22 +47,16 @@ source = "uv-dynamic-versioning"
 [tool.uv-dynamic-versioning]
 fallback-version = "0.0.0"
 
-[tool.uv.workspace]
-members = ["packages/config-hierarchy"]
-
-[tool.uv.sources]
-config-hierarchy = { workspace = true }
-
 [tool.pytest.ini_options]
-testpaths = ["tests", "packages/config-hierarchy/tests"]
-pythonpath = ["src", "tests", "packages/config-hierarchy/src"]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
 cache_dir = "tests/test-cache"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-v --tb=short --cov=skillsets_mcp --cov=config_hierarchy --cov-report=term-missing --cov-report=html --cov-report=xml"
+addopts = "-v --tb=short --cov=skillsets_mcp --cov-report=term-missing --cov-report=html --cov-report=xml"
 
 [tool.coverage.run]
-source = ["skillsets_mcp", "config_hierarchy"]
+source = ["skillsets_mcp"]
 
 [tool.coverage.report]
 fail_under = 100

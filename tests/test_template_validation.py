@@ -22,17 +22,17 @@ def test_coverage_gate() -> None:
     addopts = data["tool"]["pytest"]["ini_options"]["addopts"]
 
     assert "--cov=skillsets_mcp" in addopts
-    assert "--cov=config_hierarchy" in addopts
-    assert data["tool"]["coverage"]["run"]["source"] == ["skillsets_mcp", "config_hierarchy"]
+    assert "--cov=config_hierarchy" not in addopts
+    assert data["tool"]["coverage"]["run"]["source"] == ["skillsets_mcp"]
     assert data["tool"]["coverage"]["report"]["fail_under"] == 100
 
 
-def test_workspace_member_is_wired() -> None:
+def test_config_hierarchy_is_an_external_dependency() -> None:
     data = pyproject()
 
-    assert data["tool"]["uv"]["workspace"]["members"] == ["packages/config-hierarchy"]
-    assert data["tool"]["uv"]["sources"] == {"config-hierarchy": {"workspace": True}}
-    assert "config-hierarchy" in data["project"]["dependencies"]
+    assert "config-hierarchy>=2026.12.3" in data["project"]["dependencies"]
+    assert "uv" not in data["tool"]
+    assert not (ROOT / "packages" / "config-hierarchy").exists()
 
 
 def test_packaging_includes_the_package() -> None:

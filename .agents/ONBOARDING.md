@@ -8,10 +8,12 @@ project structure or tooling changes significantly.
 Serve named sets of agent skills (skillsets) over the Model Context Protocol.
 Configuration is discovered like mise: `skillsets.local.toml`, `.skillsets.toml`,
 `.config/skillsets/config.toml`, `conf.d/*.toml`, then the same under
-`~/.config/skillsets`. Every file merges into one pool of **groups** (named lists of
-git or local sources); the closest `[skillset]` selects groups from that pool and
-names what the server offers. `sync` fetches git sources into a cache, `serve` runs
-one MCP server for the discovered skillset. Works with any agent-skills repository;
+`~/.config/skillsets`, with local `config.toml` variants read first and `conf.d`
+fragments in reverse alphabetical order. Every file merges into one pool of
+**groups** (named lists of git or local sources); the closest `[skillset]` selects
+groups from that pool and names what the server offers. `sync` fetches git sources
+into a cache and `serve` runs one MCP server for the discovered skillset. Works with
+any agent-skills repository;
 `jr2804/sdo-skills` is the reference one (`examples/{etsi,3gpp,itut}.toml`). Skill
 bodies live in those repositories — this repo owns the server, the source resolution,
 and the CLI. Full docs at `README.md` or `docs/`.
@@ -41,7 +43,6 @@ uv run skillsets-mcp check --config examples/etsi.toml  # validate every group
 | `.agents/FILES.md` | Source-of-truth locations for this package |
 | `.agents/HISTORY.md` | Past decisions and rationale |
 | `examples/etsi.toml` | Reference groups and skillset |
-| `packages/config-hierarchy/src/config_hierarchy/` | Generic discovery/merge/overlay (publishable) |
 | `src/skillsets_mcp/config.py` | Groups/skillset interpretation over `config_hierarchy` |
 | `src/skillsets_mcp/sources.py` | Source syntax |
 | `pyproject.toml` | Dependencies, pytest config, build backend |
@@ -50,7 +51,6 @@ uv run skillsets-mcp check --config examples/etsi.toml  # validate every group
 ## Layout
 
 - **`src/skillsets_mcp/`** — primary package source (src layout)
-- **`packages/config-hierarchy/`** - generic, publishable config discovery/merge/overlay
 - **`src/skillsets_mcp/cli/`** — Cyclopts CLI (`app.py`, `args.py`, `commands.py`)
 - **`examples/`** — reference skillsets (`etsi.toml`, `3gpp.toml`, `itut.toml`)
 - **`tests/`** — pytest suite (100% coverage gate)

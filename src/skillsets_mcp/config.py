@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from config_hierarchy import Hierarchy, HierarchyError, SingleEntry, TableEntry, load
+
 from skillsets_mcp.errors import ConfigError
 from skillsets_mcp.sources import SkillSource, parse_source
 
@@ -21,10 +22,12 @@ PROJECT_FILES = ("skillsets.local.toml", ".skillsets.toml")
 
 HIERARCHY = Hierarchy(
     project_dir=PROJECT_DIR,
-    home_dir=GLOBAL_DIR,
+    user_dir=GLOBAL_DIR,
     project_files=PROJECT_FILES,
+    system_dir=None,
     entry=CONFIG_NAME,
     dropins=CONF_D,
+    search_parents=False,
 )
 
 

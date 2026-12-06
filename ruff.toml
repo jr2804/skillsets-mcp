@@ -75,4 +75,4 @@ docstring-code-format = true
 docstring-code-line-length = 160
 
 [lint.isort]
-known-first-party = ["config_hierarchy", "skillsets_mcp"]
+known-first-party = ["skillsets_mcp"]

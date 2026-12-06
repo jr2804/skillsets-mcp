@@ -1,7 +1,7 @@
 [tasks.test]
 description = "Run tests with coverage"
-run = "uv run pytest --cov=skillsets_mcp --cov=config_hierarchy"
-sources = ["src/**/*.py", "tests/**/*.py", "packages/config-hierarchy/src/**/*.py", "packages/config-hierarchy/tests/**/*.py"]
+run = "uv run pytest --cov=skillsets_mcp"
+sources = ["src/**/*.py", "tests/**/*.py"]
 outputs = ["htmlcov/", ".coverage"]
 
 [tasks.all]

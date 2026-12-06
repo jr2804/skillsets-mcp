@@ -146,10 +146,9 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
     `copier update` will conflict on the workflow files and the local pins win.
     `astral-sh/setup-uv` stays at `@v7`: it has no `v8`+ major tag, and `v7` already
     runs on Node 24.
-15. **Config discovery is a workspace package.** `packages/config-hierarchy`
-    (`config-hierarchy` on PyPI, import `config_hierarchy`) owns discovery,
-    `--config` expansion and table merging/overlay; keep it free of FastMCP and
-    `skillsets_mcp` imports so it can be published separately.
+15. **Config discovery is an external package.** `config-hierarchy` (PyPI, import
+    `config_hierarchy`, source `jr2804/config-hierarchy`) owns discovery, `--config`
+    expansion and table merging/overlay. Do not vendor or reimplement it here;
     `src/skillsets_mcp/config.py` only interprets `[groups]` and `[skillset]`.
 
 ## Child DOX Index

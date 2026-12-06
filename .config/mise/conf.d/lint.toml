@@ -1,11 +1,11 @@
 [tasks.lint]
 description = "Run linter (ruff)"
-run = 'ruff check src/ tests/ packages/ --fix --unsafe-fixes'
+run = 'ruff check src/ tests/ --fix --unsafe-fixes'
 
 [tasks.typecheck]
 description = "Run type checker (ty)"
-run = 'ty check src/ tests/ packages/'
+run = 'ty check src/ tests/'
 
 [tasks.spell]
 description = "Run spell checker (codespell)"
-run = "codespell src/ tests/ packages/"
+run = "codespell src/ tests/"

@@ -83,6 +83,11 @@ mcporter.json
 # custom/local/misc. files
 mise.local.toml
 
+# Local skillset overrides
+skillsets.local.toml
+.config/skillsets/config.local.toml
+.config/skillsets/.config.local.toml
+
 # Beads / Dolt files (added by bd init)
 .dolt/
 *.db
