@@ -62,7 +62,6 @@ ignore = [
 [lint.per-file-ignores]
 # Use of assert statements in tests is pytest default behavior
 "tests/**/*.py" = ["S101"]
-"packages/*/tests/**/*.py" = ["S101"]
 
 [lint.pylint]
 max-locals = 20

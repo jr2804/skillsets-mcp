@@ -32,7 +32,7 @@ def test_config_hierarchy_is_an_external_dependency() -> None:
 
     assert "config-hierarchy>=2026.12.4" in data["project"]["dependencies"]
     assert "uv" not in data["tool"]
-    assert not (ROOT / "packages" / "config-hierarchy").exists()
+    assert not (ROOT / "packages").exists()
 
 
 def test_packaging_includes_the_package() -> None:

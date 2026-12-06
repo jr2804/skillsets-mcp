@@ -22,7 +22,7 @@ def test_name_and_instructions(server: FastMCP) -> None:
     assert server.name == "skillsets (test)"
     instructions = server.instructions or ""
     assert "Test Writer" in instructions
-    assert "A test profile." in instructions
+    assert "A test skillset." in instructions
     assert "2 skill(s)" in instructions
 
 
@@ -93,7 +93,7 @@ def test_an_empty_description_leaves_no_gap(make_skill: WRITE) -> None:
 def server(make_skill: WRITE) -> FastMCP:
     root = make_skill("sdo-common", description="Common rules.", files={"references/procedures.md": "Procedure text.\n"})
     make_skill("etsi-only", description="ETSI rules.")
-    skillset = Skillset(name="test", title="Test Writer", description="A test profile.", groups=None, path=Path("conf.toml"))
+    skillset = Skillset(name="test", title="Test Writer", description="A test skillset.", groups=None, path=Path("conf.toml"))
     return build_server(skillset, discover_skills(root.parent))
 
 

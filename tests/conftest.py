@@ -52,7 +52,7 @@ sources = ["{skills_root.as_posix()}"]
 [skillset]
 name = "{name}"
 title = "Test Writer"
-description = "A test profile."
+description = "A test skillset."
 {extra}
 """
 
