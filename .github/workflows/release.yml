@@ -131,7 +131,7 @@ jobs:
         set -euo pipefail
         python .github/scripts/release_notes.py \
           --tag "${{ steps.version.outputs.version }}" \
-          --output release-notes.md
+          --output "$RUNNER_TEMP/release-notes.md"
 
     - name: Build package
       run: uv build
@@ -148,5 +148,5 @@ jobs:
         tag_name: ${{ steps.version.outputs.version }}
         name: ${{ steps.version.outputs.version }}
 
-        body_path: release-notes.md
+        body_path: ${{ runner.temp }}/release-notes.md
         files: dist/*

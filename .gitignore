@@ -82,6 +82,7 @@ mcporter.json
 
 # custom/local/misc. files
 mise.local.toml
+release-notes.md
 
 # Local skillset overrides
 skillsets.local.toml
