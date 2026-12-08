@@ -76,7 +76,8 @@ A source is one of:
 
 - `owner/repo`, optionally `owner/repo@ref` and `owner/repo/sub/dir` — git over HTTPS
 - a full URL — `https://…`, `git@host:…`, `file://…`, including repository `/tree/<ref>/<path>` URLs
-- a local path — absolute, `./`, `../` or `~/`
+- a local path — absolute, `./`, `../` or `~/`; relative paths resolve from the
+  working directory, so run the commands from the project root
 - a table for options: `{ path = "…", ref = "…", optional = true }`
 
 If the path itself contains a `SKILL.md`, it is one skill; otherwise the directory is a

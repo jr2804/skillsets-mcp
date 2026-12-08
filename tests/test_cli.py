@@ -166,6 +166,46 @@ groups = ["g"]
     assert "cannot be resolved: its group(s) g failed" in err
 
 
+def test_check_accepts_a_composed_group(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
+    alpha = make_skill("one/alpha")
+    beta = make_skill("two/beta")
+    text = f"""
+[groups.base]
+sources = ["{alpha.parent.as_posix()}"]
+
+[groups.top]
+groups = ["base"]
+sources = ["{beta.parent.as_posix()}"]
+
+[skillset]
+name = "test"
+groups = ["top"]
+"""
+    path = write(tmp_path / "conf.toml", text)
+    run("check", "--config", str(path))
+    captured = capsys.readouterr()
+    assert "skillset test — 2 skills" in captured.out
+    assert "provided twice" not in captured.err
+
+
+def test_check_prints_a_shared_failure_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    text = f"""
+[groups.base]
+sources = ["{(tmp_path / "absent").as_posix()}"]
+
+[groups.top]
+groups = ["base"]
+
+[skillset]
+name = "test"
+groups = ["top"]
+"""
+    path = write(tmp_path / "conf.toml", text)
+    run_fail("check", "--config", str(path))
+    err = capsys.readouterr().err
+    assert err.count("does not exist") == 1
+
+
 def test_check_reports_a_duplicate_inside_a_group(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
     first = make_skill("one/same")
     second = make_skill("two/same")

@@ -74,7 +74,7 @@ def check(*, config: args.ConfigOption = None, cache: args.CacheOption = None) -
     reports, clean, failed = _check_groups(loaded, cache_root, problems)
     _check_active(active, loaded, reports=reports, clean=clean, failed=failed, problems=problems)
     if problems:
-        for problem in problems:
+        for problem in dict.fromkeys(problems):
             print(f"error: {problem}", file=sys.stderr)
         raise SystemExit(1)
 
@@ -125,15 +125,18 @@ def _check_active(
     problems: list[str],
 ) -> None:
     selected = active.groups if active.groups is not None else tuple(loaded.groups)
-    expanded = [group.name for group in expand_groups(loaded.groups, selected)]
-    broken = [name for name in expanded if name in failed]
+    expanded = expand_groups(loaded.groups, selected)
+    names = [group.name for group in expanded]
+    referenced = {child for group in expanded for child in group.groups}
+    roots = [name for name in names if name not in referenced]
+    broken = [name for name in names if name in failed]
     if broken:
         problems.append(f"skillset {active.name!r} cannot be resolved: its group(s) {', '.join(broken)} failed")
         return
-    if not all(name in clean for name in expanded):
+    if not all(name in clean for name in names):
         return
     try:
-        skills = merge_reports([report for name in expanded for report in reports[name]])
+        skills = merge_reports([report for name in roots for report in reports[name]])
     except SkillsetsError as exc:
         problems.append(str(exc))
     else:

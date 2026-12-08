@@ -1,6 +1,7 @@
 # A skillset built from a local directory, a git source and a composed group.
 #
-# Paths are relative to this file's directory. Git sources use the same forms as
+# Local paths resolve from the working directory (run from the project root). Git
+# sources use the same forms as
 # `npx skills add`:  acme/skill-library[@ref],  acme/skill-library/skills/shared,
 # https://github.com/acme/skill-library/tree/main/skills/shared, or git+ssh URLs.
 
