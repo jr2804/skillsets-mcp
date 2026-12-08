@@ -123,6 +123,16 @@ jobs:
         git push origin "$version"
 
 
+    - name: Generate release notes
+      env:
+        OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        RELEASE_NOTES_MODEL: openrouter/free
+      run: |
+        set -euo pipefail
+        python .github/scripts/release_notes.py \
+          --tag "${{ steps.version.outputs.version }}" \
+          --output release-notes.md
+
     - name: Build package
       run: uv build
 
@@ -138,5 +148,5 @@ jobs:
         tag_name: ${{ steps.version.outputs.version }}
         name: ${{ steps.version.outputs.version }}
 
+        body_path: release-notes.md
         files: dist/*
-        generate_release_notes: true

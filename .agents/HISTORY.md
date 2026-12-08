@@ -22,6 +22,7 @@ Acts as simple long-term memory for the project.
 
 | Date | Decision | Rationale | Git ref |
 | ---- | -------- | --------- | ------- |
+| 2026-12-08 | Write release notes with OpenRouter (`openrouter/free`) from the commit log | GitHub's generated notes only group commits; the model produces readable sections, and a commit-list fallback keeps releases working without a key or when the API fails | pending |
 | 2026-12-08 | Replace the external `git` executable with dulwich | Shelling out to a binary that may be missing made `sync`/`install` fragile; dulwich is pure Python, ships as a normal dependency, and still reads `~/.git-credentials` (SSH would need `dulwich[ssh]`) | `44f7a8c` |
 | 2026-12-08 | Add `install`: probe a repository (`[tool.skillsets] configs`, `skillsets/*.toml`, `skillsets.toml`, `.config/skillsets/`), render a self-contained configuration with `<owner>-<repo>-` group prefixes and pinned sources, write it to `~/.config/skillsets/conf.d/` | Issue #1's repository convention removes hand-written TOML as the last manual step; pinning keeps installs reproducible; a `MARKER` guard keeps user edits safe | `184cc14` |
 | 2026-11-17 | Migrate onto the `copier-uv-plus` template (MODE C, template `2026.11.3`) | One move brings the DOX rail, mise tasks, ruff/ty, Zensical docs, and CI; the `sdo-skills` and `sdo-writer` siblings already run on it | `bf0b1be` |

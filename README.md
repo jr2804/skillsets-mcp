@@ -308,10 +308,14 @@ GitHub Actions runs on every push and PR:
 |----------|----------|------|
 | **CI** (`ci.yml`) | push, PR to main | quality (ruff, codespell) + test matrix (3.14, 3.15-dev on Linux/macOS/Windows) + docs build |
 | **Docs** (`docs.yml`) | push to main (docs, README, `zensical.toml`) | builds the Zensical site and deploys it to <https://jr2804.github.io/skillsets-mcp/> |
-| **Release** (`release.yml`) | push to main | computes the next calendar version (`YYYY.MM.N`), tags the commit, builds the package, publishes a GitHub release with the artifacts |
+| **Release** (`release.yml`) | push to main | computes the next calendar version (`YYYY.MM.N`), tags the commit, builds the package, and publishes a GitHub release with the artifacts and notes written from the commit log by `openrouter/free` (OpenRouter) |
 
 Put `[skip release]` in the last commit message to suppress the release path: no tag is
 cut and no GitHub release is published.
+
+The release notes use the `OPENROUTER_API_KEY` repository secret (or the `pypi`
+environment secret). Without it — or when the request fails — the workflow falls back
+to a plain commit list. Set `RELEASE_NOTES_MODEL` to override `openrouter/free`.
 
 ## License
 

@@ -61,6 +61,8 @@ ignore = [
 
 [lint.per-file-ignores]
 # Use of assert statements in tests is pytest default behavior
+# The release-notes helper runs git and posts to a fixed HTTPS endpoint.
+".github/scripts/*.py" = ["S603", "S310"]
 "tests/**/*.py" = ["S101"]
 
 [lint.pylint]
