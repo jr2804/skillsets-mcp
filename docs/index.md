@@ -10,6 +10,7 @@ hide:
 
 ## Documentation
 
+- [Tutorial](tutorial.md)
 - [API reference](reference/api.md)
 - [Credits](credits.md)
 - [License](license.md)

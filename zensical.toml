@@ -2,7 +2,7 @@
 site_name = "Skillsets MCP"
 site_description = "Serve named sets of agent skills (skillsets) over the Model Context Protocol."
 site_author = "Jan.Reimes"
-site_url = "https://github.com/jr2804/skillsets-mcp"
+site_url = "https://jr2804.github.io/skillsets-mcp/"
 repo_url = "https://github.com/jr2804/skillsets-mcp"
 repo_name = "skillsets-mcp"
 copyright = "Copyright &copy; 2026 Jan.Reimes"
@@ -12,6 +12,7 @@ nav = [
     { "Credits" = "credits.md" },
     { "License" = "license.md" },
   ] },
+  { "Tutorial" = "tutorial.md" },
   { "API reference" = "reference/api.md" },
   { "Development" = [
     { "Contributing" = "contributing.md" },
