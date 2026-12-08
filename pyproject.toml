@@ -46,6 +46,8 @@ source = "uv-dynamic-versioning"
 
 [tool.uv-dynamic-versioning]
 fallback-version = "0.0.0"
+# Calendar tags (2026.12.1) are not dunamai's default shape.
+pattern = '^(?P<base>\d+(\.\d+)*)'
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
