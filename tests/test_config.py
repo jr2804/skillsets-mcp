@@ -147,8 +147,9 @@ def test_duplicate_skillset_first_wins(tmp_path: Path) -> None:
     first = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillset]\nname = 'first'\n")
     second = write(tmp_path / "b.toml", "[skillset]\nname = 'second'\n")
     config = load_config([first, second])
-    assert config.skillset.name == "first"
-    assert [skillset.name for skillset in config.skillsets] == ["first", "second"]
+    assert config.select().name == "first"
+    assert [skillset.name for skillset in config.skillsets] == ["first"]
+    assert [skillset.name for skillset in config.overridden] == ["second"]
 
 
 def test_unknown_top_level_key(tmp_path: Path) -> None:
@@ -177,8 +178,59 @@ def test_skillset_not_a_table(tmp_path: Path) -> None:
 
 def test_no_skillset(tmp_path: Path) -> None:
     path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n")
-    with pytest.raises(ConfigError, match=r"no \[skillset\] defined"):
+    with pytest.raises(ConfigError, match=r"no \[skillset\] or \[skillsets\.<name>\] defined"):
         load_config([path])
+
+
+def test_named_skillsets_merge_across_files(tmp_path: Path) -> None:
+    first = write(
+        tmp_path / "a.toml",
+        "[groups.g]\nsources = ['owner/repo']\n[skillsets.etsi]\ntitle = 'ETSI'\n[skillsets.3gpp]\n",
+    )
+    second = write(tmp_path / "b.toml", "[skillsets.etsi]\ndescription = 'closest wins'\n")
+    config = load_config([second, first])
+    assert [skillset.name for skillset in config.skillsets] == ["3gpp", "etsi"]
+    chosen = config.select("etsi")
+    assert chosen.description == "closest wins"
+    assert chosen.title == "etsi"
+    assert [skillset.name for skillset in config.overridden] == ["etsi"]
+
+
+def test_default_skillset_is_the_only_named_one(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillsets.solo]\n")
+    assert load_config([path]).select().name == "solo"
+
+
+def test_several_skillsets_need_a_name(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillsets.etsi]\n[skillsets.3gpp]\n")
+    config = load_config([path])
+    with pytest.raises(ConfigError, match=r"several skillsets declared \(3gpp, etsi\)"):
+        config.select()
+    with pytest.raises(ConfigError, match="unknown skillset 'nope'"):
+        config.select("nope")
+
+
+def test_singular_and_named_skillset_collide(tmp_path: Path) -> None:
+    path = write(
+        tmp_path / "a.toml",
+        "[groups.g]\nsources = ['owner/repo']\n[skillset]\nname = 'same'\n[skillsets.same]\n",
+    )
+    with pytest.raises(ConfigError, match="skillset 'same' is declared twice"):
+        load_config([path])
+
+
+def test_named_skillset_unknown_key(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillsets.x]\nextra = 1\n")
+    with pytest.raises(ConfigError, match=r"\[skillsets\.x\]"):
+        load_config([path])
+
+
+def test_named_skillset_selects_groups(tmp_path: Path) -> None:
+    path = write(
+        tmp_path / "a.toml",
+        "[groups.a]\nsources = ['owner/repo']\n[groups.b]\nsources = ['owner/other']\n[skillsets.only]\ngroups = ['a']\n",
+    )
+    assert load_config([path]).select("only").groups == ("a",)
 
 
 def test_unreadable_config(tmp_path: Path) -> None:
@@ -295,8 +347,8 @@ def test_basic_example() -> None:
 
 def test_composed_example() -> None:
     config = load_config([Path("examples/composed.toml")])
-    assert config.skillset.name == "python"
-    assert config.skillset.groups == ("python",)
+    assert [skillset.name for skillset in config.skillsets] == ["python", "typescript"]
+    assert config.select("python").groups == ("python",)
     assert config.groups["python"].groups == ("core",)
 
 

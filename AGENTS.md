@@ -102,10 +102,12 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    `Hierarchy.for_app("skillsets", system_root=None, search_parents=False, use_xdg=False)`.
    Do not re-list or override the file names here — the package owns them. The
    hierarchy supplies `[groups.<name>]` (local/git sources and/or other groups) and
-   one `[skillset]`; `examples/{basic,composed}.toml` are the references. A new
-   skillset is a TOML file, not a branch in the CLI.
+   the skillset tables: `[skillset]` and/or `[skillsets.<name>]`;
+   `examples/{basic,composed}.toml` are the references. A new skillset is a TOML
+   table, not a branch in the CLI.
 3. **Declaration order wins.** All files merge into one group pool; the closest
-   `[skillset]` wins and the skillset's `groups` order decides the list order.
+   definition of a skillset wins (named tables merge by name), and its `groups` order
+   decides the list order.
    A composed group resolves its references first (each group once, so diamonds are
    fine), then its own sources. Inside one container the shallowest `SKILL.md` shadows
    deeper ones (npx `skills` semantics); a duplicate skill name across expanded groups
@@ -115,7 +117,7 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    ("Skill folder 'x' must match its SKILL.md name 'y'"); we wrap its error as
    `CatalogError` and add no second opinion. Only rules FastMCP has no opinion on
    (duplicate names, unknown keys, unknown skillset/group references, duplicate
-   references and group cycles) get our messages.
+   references, group cycles, and several skillsets without a choice) get our messages.
 5. **`serve` never fetches.** `serve`, `catalog` and `check` read the cache only;
    `sync` is the only command that writes — it materialises sparse git checkouts under
    `SKILLSETS_CACHE` and records commits in `skills.lock.toml`. Both MCP surfaces stay
@@ -125,7 +127,7 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    model but must not import the server, so the catalog stays testable without one;
    `config.py` is plain policy and imports neither.
 7. **The CLI surface is a contract.** Commands `serve`, `catalog`, `check`,
-   `sync`, their option spellings, the discovery order above, `--config`/
+   `sync`, their option spellings, the discovery order above, `--skillset`, `--config`/
    `SKILLSETS_CONFIG`, `--cache`/`SKILLSETS_CACHE`, and exit code 1 on any error stay
    stable unless the change is deliberate. Bare invocation prints help and exits 0
    (Cyclopts; `tests/test_cli.py` pins the exit codes).

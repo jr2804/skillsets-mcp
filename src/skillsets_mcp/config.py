@@ -1,4 +1,4 @@
-"""Load the mise-style configuration hierarchy of groups and one skillset."""
+"""Load the mise-style configuration hierarchy of groups and skillsets."""
 
 from __future__ import annotations
 
@@ -51,11 +51,25 @@ class Config:
     groups: Mapping[str, Group]
     skillsets: tuple[Skillset, ...]
     files: tuple[Path, ...]
+    overridden: tuple[Skillset, ...] = ()
+
+    def select(self, name: str | None = None) -> Skillset:
+        """The skillset to serve: ``name``, or the only declared one."""
+        if name is not None:
+            for skillset in self.skillsets:
+                if skillset.name == name:
+                    return skillset
+            declared = ", ".join(skillset.name for skillset in self.skillsets) or "none"
+            raise ConfigError(f"unknown skillset {name!r} — declared: {declared}")
+        if len(self.skillsets) == 1:
+            return self.skillsets[0]
+        declared = ", ".join(skillset.name for skillset in self.skillsets)
+        raise ConfigError(f"several skillsets declared ({declared}) — pass --skillset")
 
     @property
     def skillset(self) -> Skillset:
-        """The active skillset: the one from the highest-precedence file."""
-        return self.skillsets[0]
+        """The skillset a server serves when none is named."""
+        return self.select()
 
 
 def config_paths(
@@ -107,23 +121,40 @@ def load_config(paths: Sequence[Path]) -> Config:
     try:
         merged = load(paths)
         entries, duplicates = merged.tables("groups")
+        named, named_overridden = merged.tables("skillsets")
         selected, overridden = merged.single("skillset")
     except HierarchyError as exc:
         raise ConfigError(str(exc)) from exc
     for config in merged.files:
-        _no_unknown(config.data, {"groups", "skillset"}, str(config.path))
+        _no_unknown(config.data, {"groups", "skillset", "skillsets"}, str(config.path))
     if duplicates:
         duplicate = duplicates[0]
         raise ConfigError(f"group {duplicate.name!r} is defined twice: {duplicate.kept.path} and {duplicate.dropped.path}")
     groups = {name: _group(entry) for name, entry in entries.items()}
     _validate_group_graph(groups)
-    if selected is None:
+    declared: list[Skillset] = []
+    if selected is not None:
+        declared.append(_skillset(selected))
+    declared.extend(_named_skillset(name, named[name]) for name in sorted(named))
+    if not declared:
         where = ", ".join(str(path) for path in paths)
-        raise ConfigError(f"no [skillset] defined in {where}")
-    skillsets = tuple(_skillset(entry) for entry in (selected, *overridden))
-    for skillset in skillsets:
+        raise ConfigError(f"no [skillset] or [skillsets.<name>] defined in {where}")
+    seen: dict[str, Skillset] = {}
+    for skillset in declared:
+        kept = seen.get(skillset.name)
+        if kept is not None:
+            raise ConfigError(f"skillset {skillset.name!r} is declared twice: {kept.path} and {skillset.path}")
+        seen[skillset.name] = skillset
+    dropped = [_skillset(entry) for entry in overridden]
+    dropped.extend(_named_skillset(duplicate.name, duplicate.dropped) for duplicate in named_overridden)
+    for skillset in (*declared, *dropped):
         _validate_groups(skillset, groups)
-    return Config(groups=groups, skillsets=skillsets, files=tuple(config.path for config in merged.files))
+    return Config(
+        groups=groups,
+        skillsets=tuple(declared),
+        files=tuple(config.path for config in merged.files),
+        overridden=tuple(dropped),
+    )
 
 
 def _entries(option: Sequence[Path] | None) -> list[Path]:
@@ -156,6 +187,18 @@ def _skillset(entry: SingleEntry) -> Skillset:
     where = f"{entry.path}: [skillset]"
     _no_unknown(entry.body, {"name", "title", "description", "groups"}, where)
     name = _optional_string(entry.body, "name", where) or entry.path.stem
+    return Skillset(
+        name=name,
+        title=_optional_string(entry.body, "title", where) or name,
+        description=_optional_string(entry.body, "description", where) or "",
+        groups=_string_list(entry.body, "groups", where) if "groups" in entry.body else None,
+        path=entry.path,
+    )
+
+
+def _named_skillset(name: str, entry: TableEntry) -> Skillset:
+    where = f"{entry.path}: [skillsets.{name}]"
+    _no_unknown(entry.body, {"title", "description", "groups"}, where)
     return Skillset(
         name=name,
         title=_optional_string(entry.body, "title", where) or name,

@@ -38,6 +38,54 @@ def test_catalog(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixtur
     assert "shared" in out
 
 
+def multi_config(skills_root: Path) -> str:
+    return f"""
+[groups.shared]
+sources = ["{(skills_root / "base").as_posix()}"]
+
+[groups.alpha]
+sources = ["{(skills_root / "alpha").as_posix()}"]
+
+[groups.beta]
+sources = ["{(skills_root / "beta").as_posix()}"]
+
+[skillsets.small]
+groups = ["shared", "alpha"]
+
+[skillsets.large]
+groups = ["shared", "alpha", "beta"]
+"""
+
+
+def test_catalog_selects_a_named_skillset(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = write(tmp_path / "conf.toml", multi_config(skills_root))
+    run("catalog", "--config", str(path), "--skillset", "small")
+    out = capsys.readouterr().out
+    assert "skillset small — 2 skills" in out
+    assert "alpha-only" in out
+    assert "beta-only" not in out
+
+
+def test_check_lists_every_skillset(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = write(tmp_path / "conf.toml", multi_config(skills_root))
+    run("check", "--config", str(path))
+    out = capsys.readouterr().out
+    assert "skillset small — 2 skills" in out
+    assert "skillset large — 3 skills" in out
+
+
+def test_catalog_rejects_an_unknown_skillset(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = write(tmp_path / "conf.toml", config_text(skills_root))
+    run_fail("catalog", "--config", str(path), "--skillset", "nope")
+    assert "unknown skillset 'nope'" in capsys.readouterr().err
+
+
+def test_catalog_needs_a_choice_between_skillsets(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = write(tmp_path / "conf.toml", multi_config(skills_root))
+    run_fail("catalog", "--config", str(path))
+    assert "several skillsets declared (large, small)" in capsys.readouterr().err
+
+
 def test_catalog_rejects_a_missing_configuration(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     run_fail("catalog", "--config", str(tmp_path / "absent.toml"))
     assert "error: config path does not exist" in capsys.readouterr().err

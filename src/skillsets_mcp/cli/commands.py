@@ -21,14 +21,15 @@ def serve(
     *,
     config: args.ConfigOption = None,
     cache: args.CacheOption = None,
+    skillset: args.SkillsetOption = None,
     transport: args.Transport = "stdio",
     host: args.Host = "127.0.0.1",
     port: args.Port = 8000,
 ) -> None:
-    """Serve the configured skillset over stdio or http."""
+    """Serve one skillset over stdio or http."""
     try:
         loaded = load_config(config_paths(config))
-        resolution = resolve_skillset(loaded, resolve_cache(cache))
+        resolution = resolve_skillset(loaded, resolve_cache(cache), skillset)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     _report_skipped(resolution.sources)
@@ -44,11 +45,12 @@ def catalog(
     *,
     config: args.ConfigOption = None,
     cache: args.CacheOption = None,
+    skillset: args.SkillsetOption = None,
 ) -> None:
-    """List the skills the configured skillset serves."""
+    """List the skills one skillset serves."""
     try:
         loaded = load_config(config_paths(config))
-        resolution = resolve_skillset(loaded, resolve_cache(cache))
+        resolution = resolve_skillset(loaded, resolve_cache(cache), skillset)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     _report_skipped(resolution.sources)
@@ -59,7 +61,7 @@ def catalog(
 
 
 def check(*, config: args.ConfigOption = None, cache: args.CacheOption = None) -> None:
-    """Resolve every group and the configured skillset, reporting drift."""
+    """Resolve every group and skillset, reporting drift."""
     try:
         loaded = load_config(config_paths(config))
         cache_root = resolve_cache(cache)
@@ -67,12 +69,13 @@ def check(*, config: args.ConfigOption = None, cache: args.CacheOption = None) -
         raise _fail(exc) from exc
     problems: list[str] = []
     print(f"{len(loaded.groups)} group(s), {len(loaded.skillsets)} skillset(s) from {len(loaded.files)} file(s)")
-    active = loaded.skillset
-    print(f"skillset {active.name} (from {active.path})")
-    for other in loaded.skillsets[1:]:
+    for skillset in loaded.skillsets:
+        print(f"skillset {skillset.name} (from {skillset.path})")
+    for other in loaded.overridden:
         print(f"  overridden skillset {other.name} (from {other.path})")
     reports, clean, failed = _check_groups(loaded, cache_root, problems)
-    _check_active(active, loaded, reports=reports, clean=clean, failed=failed, problems=problems)
+    for skillset in loaded.skillsets:
+        _check_skillset(skillset, loaded, reports=reports, clean=clean, failed=failed, problems=problems)
     if problems:
         for problem in dict.fromkeys(problems):
             print(f"error: {problem}", file=sys.stderr)
@@ -115,8 +118,8 @@ def _report_sources(reports: list[SourceReport]) -> None:
             print(f"  {report.source.locator}: {len(report.skills)} skills")
 
 
-def _check_active(
-    active: Skillset,
+def _check_skillset(
+    skillset: Skillset,
     loaded: Config,
     *,
     reports: dict[str, list[SourceReport]],
@@ -124,14 +127,14 @@ def _check_active(
     failed: set[str],
     problems: list[str],
 ) -> None:
-    selected = active.groups if active.groups is not None else tuple(loaded.groups)
+    selected = skillset.groups if skillset.groups is not None else tuple(loaded.groups)
     expanded = expand_groups(loaded.groups, selected)
     names = [group.name for group in expanded]
     referenced = {child for group in expanded for child in group.groups}
     roots = [name for name in names if name not in referenced]
     broken = [name for name in names if name in failed]
     if broken:
-        problems.append(f"skillset {active.name!r} cannot be resolved: its group(s) {', '.join(broken)} failed")
+        problems.append(f"skillset {skillset.name!r} cannot be resolved: its group(s) {', '.join(broken)} failed")
         return
     if not all(name in clean for name in names):
         return
@@ -141,9 +144,9 @@ def _check_active(
         problems.append(str(exc))
     else:
         if not skills:
-            problems.append(f"skillset {active.name!r} resolved to 0 skills")
+            problems.append(f"skillset {skillset.name!r} resolved to 0 skills")
         else:
-            print(f"skillset {active.name} — {len(skills)} skills")
+            print(f"skillset {skillset.name} — {len(skills)} skills")
 
 
 def sync(*, config: args.ConfigOption = None, cache: args.CacheOption = None) -> None:

@@ -11,8 +11,9 @@ Configuration uses `config-hierarchy`'s mise-style layout for the application na
 `~/.config/skillsets/*`, with local `config.toml` variants read first and `conf.d`
 fragments in reverse alphabetical order. The package owns the file names and the
 write targets. Every file merges into one pool of **groups** (named collections of git or
-local sources, optionally referencing other groups); the closest `[skillset]` selects groups from that pool and names what
-the server offers. `sync` fetches git sources
+local sources, optionally referencing other groups); the closest skillset table
+(`[skillset]`, or `[skillsets.<name>]` chosen with `--skillset`) selects groups from
+that pool and names what the server offers. `sync` fetches git sources
 into a cache and `serve` runs one MCP server for the discovered skillset. Works with
 any agent-skills repository; the reference configurations are
 `examples/{basic,composed}.toml`. Skill

@@ -38,9 +38,9 @@ class Resolution:
     skills: tuple[Skill, ...]
 
 
-def resolve_skillset(config: Config, cache_root: Path) -> Resolution:
-    """Resolve the active skillset, in the order its groups and sources are declared."""
-    skillset = config.skillset
+def resolve_skillset(config: Config, cache_root: Path, name: str | None = None) -> Resolution:
+    """Resolve one skillset (``name`` or the default), in declaration order."""
+    skillset = config.select(name)
     names = skillset.groups if skillset.groups is not None else tuple(config.groups)
     reports = _resolve_groups(config.groups, names, cache_root)
     merged = merge_reports(reports)

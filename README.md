@@ -30,8 +30,9 @@ fictional repositories only.
   own sources. Groups from every configuration file join one pool, so a later file can
   extend a group with `groups = ["base"]`.
 - **Skillset** — one entity a server loads: a named selection of groups
-  (`groups = [...]`, or every group when omitted). Several skillsets may be declared —
-  the closest file wins — but one MCP process serves exactly one of them.
+  (`groups = [...]`, or every group when omitted). Several skillsets may be declared as
+  `[skillsets.<name>]` tables, the closest definition of a name winning; one MCP process
+  serves exactly one of them, picked with `--skillset` when more than one is declared.
 - A group referenced twice in one list, defined twice, unknown, or part of a cycle is
   an error. A diamond (`a` and `b` both reference `base`) is fine: each group expands
   once.
@@ -71,6 +72,17 @@ groups = ["local", "writing"]
 
 A group may list `sources`, `groups`, or both. The composed `writing` group expands to
 `shared` first, then its own source.
+
+The example keeps the single `[skillset]`. To declare more than one, use named tables;
+`serve` and `catalog` then take `--skillset <name>`, and `check` resolves all of them:
+
+```toml
+[skillsets.writing]
+groups = ["local", "writing"]
+
+[skillsets.minimal]
+groups = ["local"]
+```
 
 A source is one of:
 
@@ -164,9 +176,9 @@ file at a time.
 
 | Command                      | Does                                                       |
 | ---------------------------- | ---------------------------------------------------------- |
-| `serve`                      | Serve the configured skillset over stdio (default) or `--transport http` |
-| `catalog`                    | List the skills the configured skillset resolves to, in order |
-| `check`                      | Validate every group and report what the skillset resolves |
+| `serve`                      | Serve a skillset (`--skillset`) over stdio (default) or `--transport http` |
+| `catalog`                    | List a skillset's (`--skillset`) skills, in order |
+| `check`                      | Validate every group and every declared skillset |
 | `sync`                       | Fetch the git sources and write the lock file              |
 
 `check` is the gate to run before serving: it reports missing strict sources, skipped

@@ -1,5 +1,6 @@
 # Groups can be combined into new groups. Referenced groups come first, and a
-# group is only expanded once, so a diamond dependency is fine.
+# group is only expanded once, so a diamond dependency is fine. Several skillsets
+# may be declared; serve or list one of them with --skillset <name>.
 
 [groups.core]
 sources = ["acme/skill-library/skills/core"]
@@ -12,8 +13,12 @@ sources = ["acme/skill-library/skills/python"]
 groups = ["core"]
 sources = ["acme/skill-library/skills/typescript"]
 
-[skillset]
-name = "python"
+[skillsets.python]
 title = "Python"
 description = "Core plus Python skills."
 groups = ["python"]
+
+[skillsets.typescript]
+title = "TypeScript"
+description = "Core plus TypeScript skills."
+groups = ["typescript"]
