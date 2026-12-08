@@ -58,15 +58,19 @@ def test_config_paths_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
 def test_config_paths_discovery(tmp_path: Path) -> None:
     cwd = tmp_path / "project"
     home = tmp_path / "home"
+    dot_local = write(cwd / ".skillsets.local.toml", VALID)
     local = write(cwd / "skillsets.local.toml", VALID)
     dot = write(cwd / ".skillsets.toml", VALID)
+    shared = write(cwd / "skillsets.toml", VALID)
+    config_file = write(cwd / ".config" / "skillsets.toml", VALID)
     main = write(cwd / ".config" / "skillsets" / "config.toml", VALID)
     conf_b = write(cwd / ".config" / "skillsets" / "conf.d" / "b.toml", VALID)
     conf_a = write(cwd / ".config" / "skillsets" / "conf.d" / "a.toml", VALID)
     global_main = write(home / ".config" / "skillsets" / "config.toml", VALID)
     global_conf = write(home / ".config" / "skillsets" / "conf.d" / "x.toml", VALID)
-    assert config_paths(cwd=cwd, home=home) == [local, dot, main, conf_b, conf_a, global_main, global_conf]
-    assert discover_config(cwd, home) == [local, dot, main, conf_b, conf_a, global_main, global_conf]
+    expected = [dot_local, local, dot, shared, config_file, main, conf_b, conf_a, global_main, global_conf]
+    assert config_paths(cwd=cwd, home=home) == expected
+    assert discover_config(cwd, home) == expected
 
 
 def test_config_paths_use_the_home_directory_not_xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -91,8 +95,13 @@ def test_config_paths_discovery_honours_local_entry_variants(tmp_path: Path) -> 
 
 
 def test_config_paths_no_configuration(tmp_path: Path) -> None:
-    with pytest.raises(ConfigError, match="no configuration found — create skillsets.local.toml"):
-        config_paths(cwd=tmp_path / "project", home=tmp_path / "home")
+    cwd = tmp_path / "project"
+    home = tmp_path / "home"
+    with pytest.raises(ConfigError, match="no configuration found — create") as excinfo:
+        config_paths(cwd=cwd, home=home)
+    message = str(excinfo.value)
+    assert str(cwd / "skillsets.toml") in message
+    assert str(home / ".config" / "skillsets" / "config.toml") in message
 
 
 def test_load_config(tmp_path: Path) -> None:

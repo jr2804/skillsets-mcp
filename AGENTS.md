@@ -98,11 +98,13 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
 1. **Skill bodies live in their own repositories.** This repo ships the server only;
    fix a skill in the repository that owns it (e.g. `jr2804/sdo-skills`), never in a
    copy under a cache.
-2. **Skillsets are data.** The mise-style hierarchy — `skillsets.local.toml`,
-   `.skillsets.toml`, `.config/skillsets/config.toml`, `conf.d/*.toml`, then the
-   same under `~/.config/skillsets` — supplies `[groups.<name>]` sources and one
-   `[skillset]`; `examples/{etsi,3gpp,itut}.toml` are the references. A new skillset
-   is a TOML file, not a branch in the CLI.
+2. **Skillsets are data.** The file layout is `config-hierarchy`'s mise-style
+   hierarchy for the application name `skillsets`:
+   `Hierarchy.for_app("skillsets", system_root=None, search_parents=False, use_xdg=False)`.
+   Do not re-list or override the file names here — the package owns them. The
+   hierarchy supplies `[groups.<name>]` sources and one `[skillset]`;
+   `examples/{etsi,3gpp,itut}.toml` are the references. A new skillset is a TOML
+   file, not a branch in the CLI.
 3. **Declaration order wins.** All files merge into one group pool; the closest
    `[skillset]` wins and the skillset's `groups` order decides the list order.
    Inside one container the shallowest `SKILL.md` shadows deeper ones (npx `skills`
@@ -151,7 +153,7 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
     expansion and table merging/overlay. Do not vendor or reimplement it here;
     `src/skillsets_mcp/config.py` only interprets `[groups]` and `[skillset]`. It uses
     `Hierarchy.for_app(..., system_root=None, search_parents=False, use_xdg=False)`
-    to keep the documented six-level layout; turning on parent, system or XDG
+    to keep the documented hierarchy; turning on parent, system or XDG
     discovery is a deliberate behavior change, not a refactor.
 
 ## Child DOX Index

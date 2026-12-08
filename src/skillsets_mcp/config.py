@@ -14,15 +14,11 @@ from skillsets_mcp.errors import ConfigError
 from skillsets_mcp.sources import SkillSource, parse_source
 
 CONFIG_ENV = "SKILLSETS_CONFIG"
-CONFIG_NAME = "config.toml"
 APP_NAME = "skillsets"
-GLOBAL_DIR = Path(".config") / APP_NAME
-PROJECT_FILES = ("skillsets.local.toml", ".skillsets.toml")
 
 HIERARCHY = Hierarchy.for_app(
     APP_NAME,
     system_root=None,
-    project_files=PROJECT_FILES,
     search_parents=False,
     use_xdg=False,
 )
@@ -76,15 +72,28 @@ def config_paths(
             raise ConfigError(str(exc)) from exc
         if not files:
             where = ", ".join(str(entry) for entry in entries)
-            raise ConfigError(f"no configuration found in {where} — expected {CONFIG_NAME} or *.toml files")
+            raise ConfigError(f"no configuration found in {where} — expected {HIERARCHY.entry} or *.toml files")
         return files
     base = cwd or Path.cwd()
-    files = discover_config(base, home or Path.home())
+    home_dir = home or Path.home()
+    files = discover_config(base, home_dir)
     if not files:
-        raise ConfigError(
-            f"no configuration found — create {PROJECT_FILES[0]} in {base} or {GLOBAL_DIR / CONFIG_NAME} in the home directory",
-        )
+        raise ConfigError(_missing(base, home_dir))
     return files
+
+
+def _missing(cwd: Path, home: Path) -> str:
+    """Name the package's own write targets, never a hand-written file list."""
+    locations = HIERARCHY.locations(cwd=cwd, home=home)
+    project = next(
+        (location.path for location in locations if location.scope == "project" and not location.local and not location.dropin),
+        None,
+    )
+    user = HIERARCHY.writable_location("user", cwd=cwd, home=home)
+    return (
+        f"no configuration found — create {project or cwd / HIERARCHY.entry} "
+        f"or {user or home / HIERARCHY.entry} — or pass --config"
+    )
 
 
 def discover_config(cwd: Path, home: Path) -> list[Path]:

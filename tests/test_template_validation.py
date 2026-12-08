@@ -30,7 +30,7 @@ def test_coverage_gate() -> None:
 def test_config_hierarchy_is_an_external_dependency() -> None:
     data = pyproject()
 
-    assert "config-hierarchy>=2026.12.4" in data["project"]["dependencies"]
+    assert "config-hierarchy>=2026.12.5" in data["project"]["dependencies"]
     assert "uv" not in data["tool"]
     assert not (ROOT / "packages").exists()
 

@@ -6,12 +6,13 @@ project structure or tooling changes significantly.
 ## Project
 
 Serve named sets of agent skills (skillsets) over the Model Context Protocol.
-Configuration is discovered like mise: `skillsets.local.toml`, `.skillsets.toml`,
-`.config/skillsets/config.toml`, `conf.d/*.toml`, then the same under
-`~/.config/skillsets`, with local `config.toml` variants read first and `conf.d`
-fragments in reverse alphabetical order. Every file merges into one pool of
-**groups** (named lists of git or local sources); the closest `[skillset]` selects
-groups from that pool and names what the server offers. `sync` fetches git sources
+Configuration uses `config-hierarchy`'s mise-style layout for the application name
+`skillsets`: project `skillsets.toml` / `.skillsets.toml` / `.config/skillsets/*`, then
+`~/.config/skillsets/*`, with local `config.toml` variants read first and `conf.d`
+fragments in reverse alphabetical order. The package owns the file names and the
+write targets. Every file merges into one pool of **groups** (named lists of git or
+local sources); the closest `[skillset]` selects groups from that pool and names what
+the server offers. `sync` fetches git sources
 into a cache and `serve` runs one MCP server for the discovered skillset. Works with
 any agent-skills repository;
 `jr2804/sdo-skills` is the reference one (`examples/{etsi,3gpp,itut}.toml`). Skill

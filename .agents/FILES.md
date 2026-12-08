@@ -15,7 +15,7 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | ---------------------- | --------------------------------------------------------------- | ----------------------------------------------- |
 | Package source root    | `src/skillsets_mcp/`  | `__init__.py`, `__about__.py` (version)         |
 | CLI entry points       | `src/skillsets_mcp/cli/`            | `app.py` (Cyclopts app), `args.py`, `commands.py` |
-| Configuration loader   | `src/skillsets_mcp/config.py`                                   | `CONFIG_ENV`, `config_paths`, `discover_config`, `load_config` (delegating to the external `config_hierarchy` package) |
+| Configuration loader   | `src/skillsets_mcp/config.py`                                   | `CONFIG_ENV`, `HIERARCHY`, `config_paths`, `discover_config`, `load_config` (delegating to the external `config_hierarchy` package) |
 | Source parsing         | `src/skillsets_mcp/sources.py`                                  | `parse_source`, `GitSource`, `LocalSource`     |
 | Cache and lock         | `src/skillsets_mcp/cache.py`                                    | `CACHE_ENV`, `LOCK_NAME`, `source_dir`, `write_lock` |
 | Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`                  |

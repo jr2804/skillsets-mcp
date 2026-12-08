@@ -72,21 +72,24 @@ other source is strict.
 
 ### Configuration hierarchy
 
-Like [mise](https://mise.jdx.dev/configuration.html#configuration-hierarchy), the
-configuration is discovered — closest first — and every file that exists is merged:
+The file layout is [config-hierarchy](https://github.com/jr2804/config-hierarchy)'s
+[mise-style hierarchy](https://mise.jdx.dev/configuration.html#configuration-hierarchy)
+for the application name `skillsets`. The usual files are:
 
-1. `./skillsets.local.toml` (gitignored by convention)
-2. `./.skillsets.toml`
-3. `./.config/skillsets/config.toml`
-4. `./.config/skillsets/conf.d/*.toml`
-5. `~/.config/skillsets/config.toml`
-6. `~/.config/skillsets/conf.d/*.toml`
+- `skillsets.toml` — shared project configuration, committed
+- `skillsets.local.toml` and the hidden `.skillsets.toml` / `.skillsets.local.toml` —
+  personal overrides next to it, kept out of git
+- `.config/skillsets.toml` — a project configuration kept under `.config/`
+- `.config/skillsets/config.toml` + `.config/skillsets/conf.d/*.toml` — the project
+  configuration directory
+- `~/.config/skillsets/config.toml` + `~/.config/skillsets/conf.d/*.toml` — the user layer
 
-Within each `config.toml` level, its local variants (`.config.local.toml`,
-`config.local.toml`, `.config.toml`) are read first when present. `conf.d/*.toml`
-files load in reverse alphabetical order, so the alphabetically last file wins.
-Parent directories and `/etc/skillsets` are not searched, and `XDG_CONFIG_HOME` is
-ignored: the user layer is always `~/.config/skillsets`. The list above is complete.
+Every file that exists is merged, closest first. Within one level the local variants
+(`.config.local.toml`, `config.local.toml`, `.config.toml`) are read first, and
+`conf.d/*.toml` files load in reverse alphabetical order, so the alphabetically last
+file wins. Parent directories and `/etc/skillsets` are not searched, and
+`XDG_CONFIG_HOME` is ignored: the user layer is always `~/.config/skillsets`. The
+package documents the full candidate list and knows which file a write belongs in.
 
 Groups from every file join one pool; defining the same group twice is an error. When
 several files define `[skillset]`, the closest one wins and `check` lists the
@@ -102,8 +105,8 @@ sibling `*.toml`, and `conf.d/*.toml`, with the same reverse-alphabetical orderi
 Git sources are cloned on demand, never on startup:
 
 ```bash
-uvx --from git+https://github.com/jr2804/skillsets-mcp skillsets-mcp sync
-uvx --from git+https://github.com/jr2804/skillsets-mcp skillsets-mcp serve
+uvx skillsets-mcp sync
+uvx skillsets-mcp serve
 ```
 
 `sync` materialises one sparse, blob-less checkout per repository (and ref) under the
@@ -133,7 +136,7 @@ extension expose the same skills natively when `experimental.mcp_skills` is on:
   "mcp": {
     "skillsets-etsi": {
       "type": "local",
-      "command": ["uvx", "--from", "git+https://github.com/jr2804/skillsets-mcp", "skillsets-mcp",
+      "command": ["uvx", "skillsets-mcp",
                   "serve", "--config", "path/to/etsi.toml"],
       "enabled": true
     }
