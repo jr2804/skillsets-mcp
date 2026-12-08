@@ -12,17 +12,29 @@ without copying them into every project.
 </p>
 <!-- markdownlint-enable MD033 -->
 
-A configuration file declares **groups** — named lists of git or local skill sources —
-and a **skillset** that selects groups from the merged pool. One process serves the
-skillset of the configuration it finds. The server exposes the skills through the MCP
-Skills extension (`skills/list`, `skills/get`, `skill://<name>/SKILL.md` resources) and,
-for hosts that do not speak that extension yet, through two plain tools: `list_skills`
-and `read_skill`.
+A configuration file declares **groups** — named collections of git or local skill
+sources, which may in turn reference other groups — and a **skillset** that selects the
+groups one server exposes. The server exposes the skills through the MCP Skills
+extension (`skills/list`, `skills/get`, `skill://<name>/SKILL.md` resources) and, for
+hosts that do not speak that extension yet, through two plain tools: `list_skills` and
+`read_skill`.
 
-Skill content is not in this repository. Any agent-skills repository works;
-[jr2804/sdo-skills](https://github.com/jr2804/sdo-skills) — the ETSI, 3GPP and ITU-T
-writing skills — is the reference one, configured in
-[`examples/`](examples).
+Skill content is not in this repository. Any agent-skills repository works: point a
+group at it with a git source (`owner/repo/sub/dir`) or a local path. The examples use
+fictional repositories only.
+
+## Concepts
+
+- **Group** — a named collection of skills. It lists local or git `sources`, other
+  groups, or both; a composed group resolves to the referenced groups followed by its
+  own sources. Groups from every configuration file join one pool, so a later file can
+  extend a group with `groups = ["base"]`.
+- **Skillset** — one entity a server loads: a named selection of groups
+  (`groups = [...]`, or every group when omitted). Several skillsets may be declared —
+  the closest file wins — but one MCP process serves exactly one of them.
+- A group referenced twice in one list, defined twice, unknown, or part of a cycle is
+  an error. A diamond (`a` and `b` both reference `base`) is fine: each group expands
+  once.
 
 ---
 
@@ -40,21 +52,25 @@ mise dev
 Configuration is TOML. Groups and the skillset may live in one file:
 
 ```toml
-[groups.common]
-sources = ["jr2804/sdo-skills/skills/common"]
+[groups.local]
+sources = ["./skills"]
 
-[groups.etsi]
-sources = ["jr2804/sdo-skills/skills/etsi"]
+[groups.shared]
+sources = ["acme/skill-library/skills/shared"]
 
-[groups.etsi-tools]
-sources = [{ path = "https://forge.etsi.org/rep/reimes/etsi-portal-tool", optional = true }]
+[groups.writing]
+groups = ["shared"]
+sources = ["acme/skill-library/skills/writing"]
 
 [skillset]
-name = "etsi"
-title = "ETSI Writer"
-description = "The ETSI standards-writing skills plus the ETSI tooling."
-groups = ["common", "etsi", "etsi-tools"]
+name = "writing"
+title = "Writing"
+description = "Shared plus writing skills."
+groups = ["local", "writing"]
 ```
+
+A group may list `sources`, `groups`, or both. The composed `writing` group expands to
+`shared` first, then its own source.
 
 A source is one of:
 
@@ -66,7 +82,7 @@ A source is one of:
 If the path itself contains a `SKILL.md`, it is one skill; otherwise the directory is a
 container scanned up to three levels deep, and the shallowest `SKILL.md` shadows deeper
 ones — the same convention as `npx skills add`. A skill name must be unique across the
-selected groups: a duplicate is an error naming both sources. A source marked
+expanded groups: a duplicate is an error naming both sources. A source marked
 `optional = true` is skipped (with a warning) when it cannot be found or synced; every
 other source is strict.
 
@@ -115,16 +131,9 @@ resolved commits in `skills.lock.toml` beside it. `serve`, `catalog` and `check`
 read that cache, so they are safe to run offline; an unsynced repository makes them
 fail with an instruction to run `sync`. Local sources need no sync at all.
 
-The reference configurations in `examples/` resolve to:
-
-| Configuration      | Skills | Content                                        |
-| ------------------ | ------ | ---------------------------------------------- |
-| `examples/etsi.toml` | 11   | common + ETSI groups + the ETSI portal tooling |
-| `examples/3gpp.toml` | 13   | common + the 3GPP group                        |
-| `examples/itut.toml` | 7    | common + the ITU-T group                       |
-
-(the ETSI tooling lives in an ETSI-internal GitLab repository, so that source is
-`optional` and quietly skipped elsewhere.)
+`examples/basic.toml` shows local, git and a composed group; `examples/composed.toml`
+shows a group built from another group. Their git sources are fictional, so replace
+them with repositories you can reach before running `sync`.
 
 ## Host configuration
 
@@ -134,10 +143,10 @@ extension expose the same skills natively when `experimental.mcp_skills` is on:
 ```jsonc
 {
   "mcp": {
-    "skillsets-etsi": {
+    "skillsets-writing": {
       "type": "local",
       "command": ["uvx", "skillsets-mcp",
-                  "serve", "--config", "path/to/etsi.toml"],
+                  "serve", "--config", "path/to/basic.toml"],
       "enabled": true
     }
   }
@@ -209,7 +218,7 @@ skillsets-mcp/
 ├── .github/workflows/          # CI + release workflows
 ├── .agents/                    # DOX state files (onboarding, policies, history)
 ├── docs/                       # Zensical documentation
-├── examples/                   # reference skillsets (etsi, 3gpp, itut)
+├── examples/                   # reference configurations (basic, composed)
 ├── src/skillsets_mcp/
 │   ├── __about__.py            # version metadata
 │   ├── config.py               # groups + skillset interpretation

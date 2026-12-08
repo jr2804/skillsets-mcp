@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,9 +42,7 @@ def resolve_skillset(config: Config, cache_root: Path) -> Resolution:
     """Resolve the active skillset, in the order its groups and sources are declared."""
     skillset = config.skillset
     names = skillset.groups if skillset.groups is not None else tuple(config.groups)
-    reports: list[SourceReport] = []
-    for group_name in names:
-        reports.extend(resolve_group(config.groups[group_name], cache_root))
+    reports = _resolve_groups(config.groups, names, cache_root)
     merged = merge_reports(reports)
     skills = list(merged.values())
     if not skills:
@@ -53,7 +51,38 @@ def resolve_skillset(config: Config, cache_root: Path) -> Resolution:
     return Resolution(skillset=skillset, sources=tuple(reports), skills=tuple(skills))
 
 
-def resolve_group(group: Group, cache_root: Path) -> list[SourceReport]:
+def expand_groups(groups: Mapping[str, Group], names: Sequence[str]) -> list[Group]:
+    """Expand group references: referenced groups first, then the group, each once."""
+    expanded: list[Group] = []
+    seen: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in seen:
+            return
+        seen.add(name)
+        group = groups[name]
+        for child in group.groups:
+            visit(child)
+        expanded.append(group)
+
+    for name in names:
+        visit(name)
+    return expanded
+
+
+def resolve_group(groups: Mapping[str, Group], name: str, cache_root: Path) -> list[SourceReport]:
+    """Resolve one group, including the groups it references."""
+    return _resolve_groups(groups, [name], cache_root)
+
+
+def _resolve_groups(groups: Mapping[str, Group], names: Sequence[str], cache_root: Path) -> list[SourceReport]:
+    reports: list[SourceReport] = []
+    for group in expand_groups(groups, names):
+        reports.extend(_resolve_sources(group, cache_root))
+    return reports
+
+
+def _resolve_sources(group: Group, cache_root: Path) -> list[SourceReport]:
     """Resolve every source of one group, in declaration order."""
     reports: list[SourceReport] = []
     for source in group.sources:

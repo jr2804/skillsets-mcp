@@ -19,9 +19,9 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | Source parsing         | `src/skillsets_mcp/sources.py`                                  | `parse_source`, `GitSource`, `LocalSource`     |
 | Cache and lock         | `src/skillsets_mcp/cache.py`                                    | `CACHE_ENV`, `LOCK_NAME`, `source_dir`, `write_lock` |
 | Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`                  |
-| Skill resolution       | `src/skillsets_mcp/catalog.py`                                  | `SKILL_FILE`, `MAX_DEPTH`, `resolve_skillset`, `discover_skills` |
+| Skill resolution       | `src/skillsets_mcp/catalog.py`                                  | `SKILL_FILE`, `MAX_DEPTH`, `expand_groups`, `resolve_group`, `resolve_skillset`, `discover_skills` |
 | MCP surface            | `src/skillsets_mcp/server.py`                                   | `build_server`, `list_skills`, `read_skill`    |
-| Reference config       | `examples/{etsi,3gpp,itut}.toml`                                 | `[groups.*]`, `[skillset]`                     |
+| Reference config       | `examples/{basic,composed}.toml`                                 | `[groups.*]`, `[skillset]`                     |
 | Test suite             | `tests/`                                                        | `test_*.py`, `conftest.py`                      |
 | Project metadata       | `pyproject.toml`                                                | `[project]`, `[tool.pytest.ini_options]`        |
 | Linter/formatter       | `ruff.toml`                                                     | Ruff rule selection, line length                |
@@ -51,6 +51,6 @@ Kept compact — agents hallucinate less when they know where definitions live.
 - **Python package** (`package_slug`): snake_case (`skillsets_mcp`)
 - **Layout**: `src/skillsets_mcp/`
 - **Test files**: `test_<module>.py`
-- **Skill ids**: kebab-case (`etsi-governance`), matching the folder and frontmatter name
+- **Skill ids**: kebab-case (`project-governance`), matching the folder and frontmatter name
 - **Template files** (in source template): `filename.ext.jinja` — the `.jinja`
   suffix is stripped on generation

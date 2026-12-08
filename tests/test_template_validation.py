@@ -52,5 +52,5 @@ def test_mise_runs_the_suite() -> None:
 
 
 def test_example_configuration_ships() -> None:
-    for name in ("3gpp", "etsi", "itut"):
+    for name in ("basic", "composed"):
         assert (ROOT / "examples" / f"{name}.toml").is_file()

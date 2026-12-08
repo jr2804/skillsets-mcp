@@ -1,0 +1,19 @@
+# Groups can be combined into new groups. Referenced groups come first, and a
+# group is only expanded once, so a diamond dependency is fine.
+
+[groups.core]
+sources = ["acme/skill-library/skills/core"]
+
+[groups.python]
+groups = ["core"]
+sources = ["acme/skill-library/skills/python"]
+
+[groups.typescript]
+groups = ["core"]
+sources = ["acme/skill-library/skills/typescript"]
+
+[skillset]
+name = "python"
+title = "Python"
+description = "Core plus Python skills."
+groups = ["python"]

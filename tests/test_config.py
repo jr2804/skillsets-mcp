@@ -196,13 +196,13 @@ def test_invalid_toml(tmp_path: Path) -> None:
 
 def test_group_needs_sources(tmp_path: Path) -> None:
     path = write(tmp_path / "a.toml", "[groups.g]\nsources = []\n[skillset]\nname = 'x'\n")
-    with pytest.raises(ConfigError, match="non-empty 'sources'"):
+    with pytest.raises(ConfigError, match="'sources' must be a non-empty list"):
         load_config([path])
 
 
 def test_group_sources_type(tmp_path: Path) -> None:
     path = write(tmp_path / "a.toml", "[groups.g]\nsources = \"x\"\n[skillset]\nname = 'x'\n")
-    with pytest.raises(ConfigError, match="non-empty 'sources'"):
+    with pytest.raises(ConfigError, match="'sources' must be a non-empty list"):
         load_config([path])
 
 
@@ -254,18 +254,50 @@ def test_skillset_group_twice(tmp_path: Path) -> None:
         load_config([path])
 
 
-def test_example_configuration() -> None:
-    config = load_config([Path("examples/3gpp.toml")])
-    assert config.skillset.name == "3gpp"
-    assert config.skillset.groups is None
-    assert set(config.groups) == {"common", "3gpp"}
+def test_group_composes_other_groups(tmp_path: Path) -> None:
+    text = "[groups.base]\nsources = ['owner/repo']\n[groups.top]\ngroups = ['base']\n[skillset]\nname = 'x'\ngroups = ['top']\n"
+    config = load_config([write(tmp_path / "a.toml", text)])
+    assert config.groups["top"].sources == ()
+    assert config.groups["top"].groups == ("base",)
 
 
-def test_etsi_example_marks_the_tools_source_optional() -> None:
-    config = load_config([Path("examples/etsi.toml")])
-    tools = config.groups["etsi-tools"].sources[0]
-    assert isinstance(tools, GitSource)
-    assert tools.optional is True
+def test_group_unknown_reference(tmp_path: Path) -> None:
+    text = "[groups.top]\ngroups = ['nope']\n[skillset]\nname = 'x'\n"
+    with pytest.raises(ConfigError, match="names unknown group"):
+        load_config([write(tmp_path / "a.toml", text)])
+
+
+def test_group_reference_twice(tmp_path: Path) -> None:
+    text = "[groups.g]\nsources = ['owner/repo']\n[groups.top]\ngroups = ['g', 'g']\n[skillset]\nname = 'x'\n"
+    with pytest.raises(ConfigError, match="names group 'g' twice"):
+        load_config([write(tmp_path / "a.toml", text)])
+
+
+def test_group_cycle(tmp_path: Path) -> None:
+    text = "[groups.a]\ngroups = ['b']\n[groups.b]\ngroups = ['a']\n[skillset]\nname = 'x'\n"
+    with pytest.raises(ConfigError, match="groups form a cycle: a -> b -> a"):
+        load_config([write(tmp_path / "a.toml", text)])
+
+
+def test_group_needs_sources_or_groups(tmp_path: Path) -> None:
+    text = "[groups.empty]\n[skillset]\nname = 'x'\n"
+    with pytest.raises(ConfigError, match="needs 'sources', 'groups', or both"):
+        load_config([write(tmp_path / "a.toml", text)])
+
+
+def test_basic_example() -> None:
+    config = load_config([Path("examples/basic.toml")])
+    assert config.skillset.name == "writing"
+    assert config.skillset.groups == ("local", "writing")
+    assert set(config.groups) == {"local", "shared", "writing"}
+    assert config.groups["writing"].groups == ("shared",)
+
+
+def test_composed_example() -> None:
+    config = load_config([Path("examples/composed.toml")])
+    assert config.skillset.name == "python"
+    assert config.skillset.groups == ("python",)
+    assert config.groups["python"].groups == ("core",)
 
 
 def write(path: Path, text: str) -> Path:

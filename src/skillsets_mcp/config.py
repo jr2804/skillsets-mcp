@@ -26,10 +26,11 @@ HIERARCHY = Hierarchy.for_app(
 
 @dataclass(frozen=True)
 class Group:
-    """A named list of sources; the skills they provide form one set."""
+    """A named collection of skills: its own sources plus referenced groups."""
 
     name: str
     sources: tuple[SkillSource, ...]
+    groups: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -115,6 +116,7 @@ def load_config(paths: Sequence[Path]) -> Config:
         duplicate = duplicates[0]
         raise ConfigError(f"group {duplicate.name!r} is defined twice: {duplicate.kept.path} and {duplicate.dropped.path}")
     groups = {name: _group(entry) for name, entry in entries.items()}
+    _validate_group_graph(groups)
     if selected is None:
         where = ", ".join(str(path) for path in paths)
         raise ConfigError(f"no [skillset] defined in {where}")
@@ -133,12 +135,21 @@ def _entries(option: Sequence[Path] | None) -> list[Path]:
 
 def _group(entry: TableEntry) -> Group:
     where = f"{entry.path}: group {entry.name!r}"
-    _no_unknown(entry.body, {"sources"}, where)
-    raw = entry.body.get("sources")
+    _no_unknown(entry.body, {"sources", "groups"}, where)
+    sources = _sources(entry.body, where)
+    groups = _string_list(entry.body, "groups", where) if "groups" in entry.body else ()
+    if not sources and not groups:
+        raise ConfigError(f"{where}: needs 'sources', 'groups', or both")
+    return Group(name=entry.name, sources=sources, groups=groups)
+
+
+def _sources(body: Mapping[str, Any], where: str) -> tuple[SkillSource, ...]:
+    raw = body.get("sources")
+    if raw is None:
+        return ()
     if not isinstance(raw, list) or not raw:
-        raise ConfigError(f"{where}: needs a non-empty 'sources' list")
-    sources = tuple(parse_source(item, where=where) for item in raw)
-    return Group(name=entry.name, sources=sources)
+        raise ConfigError(f"{where}: 'sources' must be a non-empty list")
+    return tuple(parse_source(item, where=where) for item in raw)
 
 
 def _skillset(entry: SingleEntry) -> Skillset:
@@ -164,6 +175,28 @@ def _validate_groups(skillset: Skillset, groups: Mapping[str, Group]) -> None:
     for index, name in enumerate(skillset.groups):
         if name in skillset.groups[:index]:
             raise ConfigError(f"skillset {skillset.name!r} names group {name!r} twice")
+
+
+def _validate_group_graph(groups: Mapping[str, Group]) -> None:
+    """Reject unknown references, duplicates in one list, and cycles."""
+    for group in groups.values():
+        unknown = [name for name in group.groups if name not in groups]
+        if unknown:
+            known = ", ".join(sorted(groups)) or "none"
+            raise ConfigError(f"group {group.name!r} names unknown group(s) {', '.join(unknown)} — known: {known}")
+        for index, name in enumerate(group.groups):
+            if name in group.groups[:index]:
+                raise ConfigError(f"group {group.name!r} names group {name!r} twice")
+    for name in groups:
+        _check_cycle(groups, name, ())
+
+
+def _check_cycle(groups: Mapping[str, Group], name: str, path: tuple[str, ...]) -> None:
+    if name in path:
+        cycle = (*path[path.index(name) :], name)
+        raise ConfigError(f"groups form a cycle: {' -> '.join(cycle)}")
+    for child in groups[name].groups:
+        _check_cycle(groups, child, (*path, name))
 
 
 def _no_unknown(data: Mapping[str, Any], allowed: set[str], where: str) -> None:

@@ -2,8 +2,8 @@
 
 Serve named sets of agent skills (skillsets) over the Model Context Protocol:
 config-driven groups of git or local sources, with a skillset selecting groups from
-the merged pool. Works with any agent-skills repository; `jr2804/sdo-skills` is the
-reference one.
+the merged pool. Groups may also reference other groups, so a shared base can be
+composed into several sets. Works with any agent-skills repository.
 
 ## DOX — self-documenting AGENTS.md hierarchy
 
@@ -96,24 +96,26 @@ change. Summary:
 _Always-injected_ — keep minimal. Everything else → `.agents/` files.
 
 1. **Skill bodies live in their own repositories.** This repo ships the server only;
-   fix a skill in the repository that owns it (e.g. `jr2804/sdo-skills`), never in a
-   copy under a cache.
+   fix a skill in the repository that owns it, never in a copy under a cache.
 2. **Skillsets are data.** The file layout is `config-hierarchy`'s mise-style
    hierarchy for the application name `skillsets`:
    `Hierarchy.for_app("skillsets", system_root=None, search_parents=False, use_xdg=False)`.
    Do not re-list or override the file names here — the package owns them. The
-   hierarchy supplies `[groups.<name>]` sources and one `[skillset]`;
-   `examples/{etsi,3gpp,itut}.toml` are the references. A new skillset is a TOML
-   file, not a branch in the CLI.
+   hierarchy supplies `[groups.<name>]` (local/git sources and/or other groups) and
+   one `[skillset]`; `examples/{basic,composed}.toml` are the references. A new
+   skillset is a TOML file, not a branch in the CLI.
 3. **Declaration order wins.** All files merge into one group pool; the closest
    `[skillset]` wins and the skillset's `groups` order decides the list order.
-   Inside one container the shallowest `SKILL.md` shadows deeper ones (npx `skills`
-   semantics); a duplicate skill name across selected groups is an error, never a
-   silent override. `discover_skills` and `merge_reports` must keep that order stable.
+   A composed group resolves its references first (each group once, so diamonds are
+   fine), then its own sources. Inside one container the shallowest `SKILL.md` shadows
+   deeper ones (npx `skills` semantics); a duplicate skill name across expanded groups
+   is an error, never a silent override. `expand_groups`, `discover_skills` and
+   `merge_reports` must keep that order stable.
 4. **No validation of our own.** Parsing a skill belongs to FastMCP's `Skill` model
    ("Skill folder 'x' must match its SKILL.md name 'y'"); we wrap its error as
    `CatalogError` and add no second opinion. Only rules FastMCP has no opinion on
-   (duplicate names, unknown keys, unknown skillset/group references) get our messages.
+   (duplicate names, unknown keys, unknown skillset/group references, duplicate
+   references and group cycles) get our messages.
 5. **`serve` never fetches.** `serve`, `catalog` and `check` read the cache only;
    `sync` is the only command that writes — it materialises sparse git checkouts under
    `SKILLSETS_CACHE` and records commits in `skills.lock.toml`. Both MCP surfaces stay

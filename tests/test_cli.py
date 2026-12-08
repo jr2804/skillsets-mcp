@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from skillsets_mcp import __version__
 from skillsets_mcp.cli import commands
 from skillsets_mcp.cli.app import app, main
 from skillsets_mcp.errors import SyncError
@@ -33,8 +34,8 @@ def test_catalog(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixtur
     run("catalog", "--config", str(path))
     out = capsys.readouterr().out
     assert "skillset test — 3 skills" in out
-    assert "etsi-only" in out
-    assert "sdo-common" in out
+    assert "alpha-only" in out
+    assert "shared" in out
 
 
 def test_catalog_rejects_a_missing_configuration(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -94,7 +95,7 @@ def test_check_counts(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureF
     assert "1 group(s), 1 skillset(s) from 1 file(s)" in out
     assert "skillset test (from" in out
     assert "group all — 3 skills from 1 source(s)" in out
-    assert "sdo-common" in out
+    assert "shared" in out
 
 
 def test_check_reports_overridden_skillsets(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -256,7 +257,7 @@ description = "A test skillset."
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
     run("--version")
-    assert "0.0.0" in capsys.readouterr().out
+    assert __version__ in capsys.readouterr().out
 
 
 @pytest.mark.filterwarnings("ignore:Cyclopts application invoked without tokens")

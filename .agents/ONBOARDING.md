@@ -10,12 +10,12 @@ Configuration uses `config-hierarchy`'s mise-style layout for the application na
 `skillsets`: project `skillsets.toml` / `.skillsets.toml` / `.config/skillsets/*`, then
 `~/.config/skillsets/*`, with local `config.toml` variants read first and `conf.d`
 fragments in reverse alphabetical order. The package owns the file names and the
-write targets. Every file merges into one pool of **groups** (named lists of git or
-local sources); the closest `[skillset]` selects groups from that pool and names what
+write targets. Every file merges into one pool of **groups** (named collections of git or
+local sources, optionally referencing other groups); the closest `[skillset]` selects groups from that pool and names what
 the server offers. `sync` fetches git sources
 into a cache and `serve` runs one MCP server for the discovered skillset. Works with
-any agent-skills repository;
-`jr2804/sdo-skills` is the reference one (`examples/{etsi,3gpp,itut}.toml`). Skill
+any agent-skills repository; the reference configurations are
+`examples/{basic,composed}.toml`. Skill
 bodies live in those repositories — this repo owns the server, the source resolution,
 and the CLI. Full docs at `README.md` or `docs/`.
 
@@ -30,9 +30,9 @@ mise spell      # codespell
 mise format     # pyreorder + ruff format + ruff import sort
 mise all        # test → lint → spell → format → format-md → docs
 
-uv run skillsets-mcp sync --config examples/etsi.toml   # fetch the git sources
-uv run skillsets-mcp catalog --config examples/etsi.toml  # list the skills
-uv run skillsets-mcp check --config examples/etsi.toml  # validate every group
+uv run skillsets-mcp sync --config examples/basic.toml   # fetch the git sources
+uv run skillsets-mcp catalog --config examples/basic.toml  # list the skills
+uv run skillsets-mcp check --config examples/basic.toml  # validate every group
 ```
 
 ## Entry points (read these first)
@@ -43,7 +43,7 @@ uv run skillsets-mcp check --config examples/etsi.toml  # validate every group
 | `.agents/POLICIES.md` | Boundaries, priorities, verification |
 | `.agents/FILES.md` | Source-of-truth locations for this package |
 | `.agents/HISTORY.md` | Past decisions and rationale |
-| `examples/etsi.toml` | Reference groups and skillset |
+| `examples/basic.toml` | Reference groups and skillset |
 | `src/skillsets_mcp/config.py` | Groups/skillset interpretation over `config_hierarchy` |
 | `src/skillsets_mcp/sources.py` | Source syntax |
 | `pyproject.toml` | Dependencies, pytest config, build backend |
@@ -53,7 +53,7 @@ uv run skillsets-mcp check --config examples/etsi.toml  # validate every group
 
 - **`src/skillsets_mcp/`** — primary package source (src layout)
 - **`src/skillsets_mcp/cli/`** — Cyclopts CLI (`app.py`, `args.py`, `commands.py`)
-- **`examples/`** — reference skillsets (`etsi.toml`, `3gpp.toml`, `itut.toml`)
+- **`examples/`** — reference configurations (`basic.toml`, `composed.toml`)
 - **`tests/`** — pytest suite (100% coverage gate)
 - **`docs/`** — Zensical / MkDocs Material documentation
 - **`.config/mise/`** — task runner config (`config.toml` + `conf.d/` fragments)
@@ -64,7 +64,7 @@ uv run skillsets-mcp check --config examples/etsi.toml  # validate every group
 | ------- | ------- |
 | `serve` | Run the MCP server for the configured skillset (`--config`, `--cache`, `--transport`, `--host`, `--port`) |
 | `catalog` | List the skills the configured skillset resolves to |
-| `check` | Validate every group, report missing sources, duplicates and overridden skillsets |
+| `check` | Validate every group, report missing sources, duplicate/circular references and overridden skillsets |
 | `sync` | Fetch every git source into the cache and write `skills.lock.toml` |
 
 Configuration comes from the discovery hierarchy above, or from `--config`

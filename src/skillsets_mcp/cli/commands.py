@@ -9,7 +9,7 @@ from pathlib import Path
 from fastmcp.skills import Skill
 
 from skillsets_mcp.cache import resolve_cache
-from skillsets_mcp.catalog import SourceReport, merge_reports, resolve_group, resolve_skillset
+from skillsets_mcp.catalog import SourceReport, expand_groups, merge_reports, resolve_group, resolve_skillset
 from skillsets_mcp.cli import args
 from skillsets_mcp.config import Config, Skillset, config_paths, load_config
 from skillsets_mcp.errors import SkillsetsError
@@ -84,9 +84,8 @@ def _check_groups(loaded: Config, cache_root: Path, problems: list[str]) -> tupl
     clean: set[str] = set()
     failed: set[str] = set()
     for name in sorted(loaded.groups):
-        group = loaded.groups[name]
         try:
-            group_reports = resolve_group(group, cache_root)
+            group_reports = resolve_group(loaded.groups, name, cache_root)
         except SkillsetsError as exc:
             problems.append(str(exc))
             failed.add(name)
@@ -97,10 +96,10 @@ def _check_groups(loaded: Config, cache_root: Path, problems: list[str]) -> tupl
             merged = merge_reports(group_reports)
         except SkillsetsError as exc:
             problems.append(str(exc))
-            print(f"group {name} — {len(group.sources)} source(s)")
+            print(f"group {name} — {len(group_reports)} source(s)")
         else:
             clean.add(name)
-            print(f"group {name} — {len(merged)} skills from {len(group.sources)} source(s)")
+            print(f"group {name} — {len(merged)} skills from {len(group_reports)} source(s)")
         _report_sources(group_reports)
         if merged is not None:
             for skill_name in merged:
@@ -126,14 +125,15 @@ def _check_active(
     problems: list[str],
 ) -> None:
     selected = active.groups if active.groups is not None else tuple(loaded.groups)
-    broken = [name for name in selected if name in failed]
+    expanded = [group.name for group in expand_groups(loaded.groups, selected)]
+    broken = [name for name in expanded if name in failed]
     if broken:
         problems.append(f"skillset {active.name!r} cannot be resolved: its group(s) {', '.join(broken)} failed")
         return
-    if not all(name in clean for name in selected):
+    if not all(name in clean for name in expanded):
         return
     try:
-        skills = merge_reports([report for name in selected for report in reports[name]])
+        skills = merge_reports([report for name in expanded for report in reports[name]])
     except SkillsetsError as exc:
         problems.append(str(exc))
     else:

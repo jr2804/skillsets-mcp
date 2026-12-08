@@ -60,11 +60,11 @@ description = "A test skillset."
 @pytest.fixture
 def skills_root(make_skill: Callable[..., Path]) -> Path:
     """A source root with three skills and one non-skill folder."""
-    make_skill("common/sdo-common")
-    make_skill("etsi/etsi-only", files={"references/procedures.md": "Procedure text.\n"})
-    make_skill("itut/itut-only")
-    (make_skill("common/sdo-common").parent / "not-a-skill").mkdir()
-    return make_skill("common/sdo-common").parents[1]
+    make_skill("base/shared")
+    make_skill("alpha/alpha-only", files={"references/procedures.md": "Procedure text.\n"})
+    make_skill("beta/beta-only")
+    (make_skill("base/shared").parent / "not-a-skill").mkdir()
+    return make_skill("base/shared").parents[1]
 
 
 @pytest.fixture

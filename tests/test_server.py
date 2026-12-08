@@ -37,18 +37,18 @@ async def test_extension_lists_skills(server: FastMCP) -> None:
     async with Client(server, extensions=[SkillsClientExtension()]) as client:
         result = await client.session.send_request(ListSkillsRequest(params=ListSkillsParams()), ListSkillsResult)
 
-    assert [str(skill.uri) for skill in result.skills] == ["skill://etsi-only/SKILL.md", "skill://sdo-common/SKILL.md"]
+    assert [str(skill.uri) for skill in result.skills] == ["skill://alpha-only/SKILL.md", "skill://shared/SKILL.md"]
 
 
 async def test_extension_reads_a_skill(server: FastMCP) -> None:
     async with Client(server, extensions=[SkillsClientExtension()]) as client:
-        result = await client.session.send_request(GetSkillRequest(params=GetSkillParams(uri="skill://sdo-common/SKILL.md")), GetSkillResult)
-        contents = await client.read_resource("skill://sdo-common/SKILL.md")
+        result = await client.session.send_request(GetSkillRequest(params=GetSkillParams(uri="skill://shared/SKILL.md")), GetSkillResult)
+        contents = await client.read_resource("skill://shared/SKILL.md")
 
-    assert result.skill.frontmatter.name == "sdo-common"
+    assert result.skill.frontmatter.name == "shared"
     assert {str(resource.uri) for resource in result.skill.resources} == {
-        "skill://sdo-common/SKILL.md",
-        "skill://sdo-common/references/procedures.md",
+        "skill://shared/SKILL.md",
+        "skill://shared/references/procedures.md",
     }
     assert contents[0].text.startswith("---")
 
@@ -57,16 +57,16 @@ async def test_list_skills_tool(server: FastMCP) -> None:
     async with Client(server) as client:
         result = await client.call_tool("list_skills")
 
-    assert [item["name"] for item in result.data] == ["etsi-only", "sdo-common"]
-    assert result.data[0]["description"] == "ETSI rules."
+    assert [item["name"] for item in result.data] == ["alpha-only", "shared"]
+    assert result.data[0]["description"] == "Alpha rules."
 
 
 async def test_read_skill_default_and_reference(server: FastMCP) -> None:
     async with Client(server) as client:
-        default = await client.call_tool("read_skill", {"name": "sdo-common"})
-        reference = await client.call_tool("read_skill", {"name": "sdo-common", "path": "references/procedures.md"})
+        default = await client.call_tool("read_skill", {"name": "shared"})
+        reference = await client.call_tool("read_skill", {"name": "shared", "path": "references/procedures.md"})
 
-    assert "name: sdo-common" in default.content[0].text
+    assert "name: shared" in default.content[0].text
     assert reference.content[0].text == "Procedure text.\n"
 
 
@@ -79,7 +79,7 @@ async def test_read_skill_unknown_name(server: FastMCP) -> None:
 async def test_read_skill_unknown_path(server: FastMCP) -> None:
     async with Client(server) as client:
         with pytest.raises(ToolError, match="has no file 'missing.md'"):
-            await client.call_tool("read_skill", {"name": "sdo-common", "path": "missing.md"})
+            await client.call_tool("read_skill", {"name": "shared", "path": "missing.md"})
 
 
 def test_an_empty_description_leaves_no_gap(make_skill: WRITE) -> None:
@@ -91,8 +91,8 @@ def test_an_empty_description_leaves_no_gap(make_skill: WRITE) -> None:
 
 @pytest.fixture
 def server(make_skill: WRITE) -> FastMCP:
-    root = make_skill("sdo-common", description="Common rules.", files={"references/procedures.md": "Procedure text.\n"})
-    make_skill("etsi-only", description="ETSI rules.")
+    root = make_skill("shared", description="Common rules.", files={"references/procedures.md": "Procedure text.\n"})
+    make_skill("alpha-only", description="Alpha rules.")
     skillset = Skillset(name="test", title="Test Writer", description="A test skillset.", groups=None, path=Path("conf.toml"))
     return build_server(skillset, discover_skills(root.parent))
 

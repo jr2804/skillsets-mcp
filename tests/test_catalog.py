@@ -11,6 +11,7 @@ from skillsets_mcp.cache import source_dir
 from skillsets_mcp.catalog import (
     SourceReport,
     discover_skills,
+    expand_groups,
     merge_reports,
     resolve_group,
     resolve_skillset,
@@ -99,12 +100,12 @@ def test_resolve_group_skips_an_optional_failure(tmp_path: Path) -> None:
     broken.mkdir()
     (broken / "SKILL.md").write_text("---\nname: other\ndescription: D.\n---\n", encoding="utf-8", newline="\n")
     group = Group(name="g", sources=(local(broken, optional=True), local(tmp_path / "absent", optional=True)))
-    reports = resolve_group(group, tmp_path)
+    reports = resolve_group({group.name: group}, "g", tmp_path)
     assert [report.skipped is not None for report in reports] == [True, True]
     assert reports[0].root == broken
     strict = Group(name="g", sources=(local(broken),))
     with pytest.raises(CatalogError, match="broken"):
-        resolve_group(strict, tmp_path)
+        resolve_group({strict.name: strict}, "g", tmp_path)
 
 
 def test_merge_reports_keeps_the_declaration_order(make_skill: WRITE) -> None:
@@ -130,6 +131,49 @@ def test_merge_reports_rejects_a_duplicate_inside_one_source(tmp_path: Path, mak
     report = SourceReport(group="g", source=local(tmp_path / "root"), root=tmp_path / "root", skills=tuple(discover_skills(tmp_path / "root")))
     with pytest.raises(CatalogError, match="skill 'dupe' is provided twice by"):
         merge_reports([report])
+
+
+def test_expand_groups_puts_references_first() -> None:
+    groups = {
+        "top": Group(name="top", sources=(), groups=("mid",)),
+        "mid": Group(name="mid", sources=(), groups=("leaf",)),
+        "leaf": Group(name="leaf", sources=()),
+    }
+    assert [group.name for group in expand_groups(groups, ["top"])] == ["leaf", "mid", "top"]
+
+
+def test_expand_groups_lists_a_shared_dependency_once() -> None:
+    groups = {
+        "top": Group(name="top", sources=(), groups=("a", "b")),
+        "a": Group(name="a", sources=(), groups=("leaf",)),
+        "b": Group(name="b", sources=(), groups=("leaf",)),
+        "leaf": Group(name="leaf", sources=()),
+    }
+    assert [group.name for group in expand_groups(groups, ["top"])] == ["leaf", "a", "b", "top"]
+
+
+def test_resolve_group_expands_references(make_skill: WRITE) -> None:
+    first = make_skill("one/a")
+    second = make_skill("two/b")
+    groups = {
+        "leaf": Group(name="leaf", sources=(local(first.parent),)),
+        "top": Group(name="top", sources=(local(second.parent),), groups=("leaf",)),
+    }
+    reports = resolve_group(groups, "top", make_cache(make_skill))
+    assert [report.group for report in reports] == ["leaf", "top"]
+    assert [skill.name for skill in merge_reports(reports).values()] == ["a", "b"]
+
+
+def test_resolve_skillset_expands_a_composed_group(make_skill: WRITE) -> None:
+    root = make_skill("root/a")
+    loaded = config(
+        [
+            Group(name="leaf", sources=(local(root.parent),)),
+            Group(name="top", sources=(), groups=("leaf",)),
+        ],
+        skillset_groups=("top",),
+    )
+    assert [skill.name for skill in resolve_skillset(loaded, make_cache(make_skill)).skills] == ["a"]
 
 
 def test_resolve_skillset_uses_all_groups_by_default(make_skill: WRITE) -> None:
