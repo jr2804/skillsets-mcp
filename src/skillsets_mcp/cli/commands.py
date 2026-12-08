@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastmcp.skills import Skill
 
+from skillsets_mcp import install as installer
 from skillsets_mcp.cache import resolve_cache
 from skillsets_mcp.catalog import SourceReport, expand_groups, merge_reports, resolve_group, resolve_skillset
 from skillsets_mcp.cli import args
@@ -169,6 +170,40 @@ def sync(*, config: args.ConfigOption = None, cache: args.CacheOption = None) ->
         print(f"lock: {result.lock}")
     elif not result.commits:
         print("nothing to sync — only local sources")
+
+
+def install(
+    repo: str,
+    *,
+    to: args.InstallTarget = None,
+    pin: args.PinOption = "commit",
+    ref: args.RefOption = None,
+    force: args.ForceOption = False,
+    skillset: args.SkillsetOption = None,
+    list_: args.ListOption = False,
+) -> None:
+    """Install the skillsets a repository declares into the discovery directory."""
+    try:
+        found = installer.probe(repo, ref=ref)
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    if list_:
+        print(f"{found.label} — {len(found.config.skillsets)} skillset(s) from {len(found.config_files)} file(s)")
+        for line in installer.describe(found, cache_root=resolve_cache(None)):
+            print(f"  {line}")
+        return
+    try:
+        target, names, changed = installer.install(
+            repo, to=to, pin=pin, ref=ref, force=force, skillset=skillset,
+        )
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    verb = "installed" if changed else "unchanged"
+    print(f"{verb} {len(names)} skillset(s) from {found.label} to {target}")
+    for name in names:
+        print(f"  {name}")
+    selector = f" --skillset {names[0]}" if len(names) > 1 else ""
+    print(f"serve with: skillsets-mcp serve{selector}")
 
 
 def _report_skipped(reports: Sequence[SourceReport]) -> None:

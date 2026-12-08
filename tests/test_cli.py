@@ -10,9 +10,11 @@ from pathlib import Path
 import pytest
 
 from skillsets_mcp import __version__
+from skillsets_mcp import install as installer
 from skillsets_mcp.cli import commands
 from skillsets_mcp.cli.app import app, main
-from skillsets_mcp.errors import SyncError
+from skillsets_mcp.config import load_config
+from skillsets_mcp.errors import ConfigError, SyncError
 from skillsets_mcp.sources import SkillSource
 from skillsets_mcp.sync import SyncResult
 
@@ -387,3 +389,89 @@ def write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
     return path
+
+
+def fake_install_probe(tmp_path: Path) -> installer.Probe:
+    root = tmp_path / "repo"
+    root.mkdir()
+    file = write(
+        root / "skillsets.toml",
+        """
+[groups.all]
+sources = ["https://github.com/acme/lib/skills"]
+
+[skillsets.alpha]
+title = "Alpha Writer"
+groups = ["all"]
+
+[skillsets.beta]
+title = "Beta Writer"
+groups = ["all"]
+""",
+    )
+    return installer.Probe(
+        root=root,
+        owner="acme",
+        name="lib",
+        url="https://github.com/acme/lib.git",
+        commit="abc123",
+        config_files=(file,),
+        config=load_config([file]),
+    )
+
+
+def test_install_list(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    probe = fake_install_probe(tmp_path)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    run("install", "--list", "acme/lib")
+    out = capsys.readouterr().out
+    assert "acme/lib — 2 skillset(s) from 1 file(s)" in out
+    assert "alpha — Alpha Writer" in out
+
+
+def test_install_writes_and_hints(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    probe = fake_install_probe(tmp_path)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(
+        commands.installer,
+        "install",
+        lambda repo, **options: (tmp_path / "installed.toml", ("alpha", "beta"), True),
+    )
+    run("install", "acme/lib")
+    out = capsys.readouterr().out
+    assert "installed 2 skillset(s) from acme/lib" in out
+    assert "serve with: skillsets-mcp serve --skillset alpha" in out
+
+
+def test_install_with_one_skillset_has_no_selector(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    probe = fake_install_probe(tmp_path)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(
+        commands.installer, "install", lambda repo, **options: (tmp_path / "x.toml", ("alpha",), False)
+    )
+    run("install", "acme/lib")
+    out = capsys.readouterr().out
+    assert "unchanged 1 skillset(s)" in out
+    assert "serve with: skillsets-mcp serve\n" in out
+
+
+def test_install_reports_a_probe_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(repo: str, ref: str | None = None) -> installer.Probe:
+        raise ConfigError("boom")
+
+    monkeypatch.setattr(commands.installer, "probe", broken)
+    run_fail("install", "acme/lib")
+
+
+def test_install_reports_a_write_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(tmp_path))
+
+    def broken(repo: str, **options: object) -> tuple[Path, tuple[str, ...], bool]:
+        raise ConfigError("no space")
+
+    monkeypatch.setattr(commands.installer, "install", broken)
+    run_fail("install", "acme/lib")

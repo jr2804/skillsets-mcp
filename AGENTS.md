@@ -119,15 +119,17 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    (duplicate names, unknown keys, unknown skillset/group references, duplicate
    references, group cycles, and several skillsets without a choice) get our messages.
 5. **`serve` never fetches.** `serve`, `catalog` and `check` read the cache only;
-   `sync` is the only command that writes — it materialises sparse git checkouts under
-   `SKILLSETS_CACHE` and records commits in `skills.lock.toml`. Both MCP surfaces stay
+   `sync` is the only command that fetches — it materialises sparse git checkouts under
+   `SKILLSETS_CACHE` and records commits in `skills.lock.toml`; `install` only writes a
+   configuration file. Both MCP surfaces stay
    complete: everything reachable through the skills extension is reachable through
    `read_skill`.
 6. **Only `server.py` builds the server.** `catalog.py` may use the FastMCP `Skill`
    model but must not import the server, so the catalog stays testable without one;
    `config.py` is plain policy and imports neither.
 7. **The CLI surface is a contract.** Commands `serve`, `catalog`, `check`,
-   `sync`, their option spellings, the discovery order above, `--skillset`, `--config`/
+   `sync`, `install`, their option spellings, the discovery order above, `--skillset`,
+   `--to`/`--pin`/`--ref`/`--list`/`--force` for `install`, `--config`/
    `SKILLSETS_CONFIG`, `--cache`/`SKILLSETS_CACHE`, and exit code 1 on any error stay
    stable unless the change is deliberate. Bare invocation prints help and exits 0
    (Cyclopts; `tests/test_cli.py` pins the exit codes).

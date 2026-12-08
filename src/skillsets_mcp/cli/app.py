@@ -26,6 +26,7 @@ app.command(commands.serve)
 app.command(commands.catalog)
 app.command(commands.check)
 app.command(commands.sync)
+app.command(commands.install)
 app.register_install_completion_command()
 
 

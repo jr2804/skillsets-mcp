@@ -148,6 +148,31 @@ fail with an instruction to run `sync`. Local sources need no sync at all.
 shows a group built from another group. Their git sources are fictional, so replace
 them with repositories you can reach before running `sync`.
 
+## Install from a repository
+
+`skillsets-mcp install <owner>/<repo>` adds the skillsets a repository publishes to your
+global configuration, so you do not have to write the TOML by hand:
+
+```console
+$ uvx skillsets-mcp install jr2804/sdo-skills
+installed 3 skillset(s) from jr2804/sdo-skills to /home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml
+  - 3gpp — 3GPP Writer
+  - etsi — ETSI Writer
+  - itut — ITU-T Writer
+serve with: skillsets-mcp serve --skillset 3gpp
+```
+
+The repository declares its layout the same way this project documents it: a
+`skillsets.toml`, a `skillsets/` directory, or a `.config/skillsets/` tree - or points at
+those from `[tool.skillsets] configs` in `pyproject.toml`. `--list` shows what would be
+installed without writing anything.
+
+The installed file is self-contained: every group is renamed `<owner>-<repo>-<group>`,
+git sources are pinned (commit by default; `--pin tag` or `--pin none` instead), local
+sources inside the repository become pinned repository sources, and sources outside it
+are refused. Files the tool did not write are never overwritten without `--force`, and
+an unchanged repository is not rewritten. `--skillset` installs a subset.
+
 ## Host configuration
 
 OpenCode (`opencode.jsonc`) — the tools work in every version; builds with the skills
@@ -180,6 +205,7 @@ file at a time.
 | `catalog`                    | List a skillset's (`--skillset`) skills, in order |
 | `check`                      | Validate every group and every declared skillset |
 | `sync`                       | Fetch the git sources and write the lock file              |
+| `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--skillset`, `--to`, `--pin`, `--ref`, `--force`) |
 
 `check` is the gate to run before serving: it reports missing strict sources, skipped
 optional ones, invalid skills, duplicate names, groups that fail, overridden skillsets

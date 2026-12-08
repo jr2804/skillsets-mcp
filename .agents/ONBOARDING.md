@@ -34,6 +34,7 @@ mise all        # test → lint → spell → format → format-md → docs
 uv run skillsets-mcp sync --config examples/basic.toml   # fetch the git sources
 uv run skillsets-mcp catalog --config examples/basic.toml  # list the skills
 uv run skillsets-mcp check --config examples/basic.toml  # validate every group
+uv run skillsets-mcp install --list jr2804/sdo-skills  # inspect a repository
 ```
 
 ## Entry points (read these first)
@@ -47,6 +48,7 @@ uv run skillsets-mcp check --config examples/basic.toml  # validate every group
 | `examples/basic.toml` | Reference groups and skillset |
 | `src/skillsets_mcp/config.py` | Groups/skillset interpretation over `config_hierarchy` |
 | `src/skillsets_mcp/sources.py` | Source syntax |
+| `src/skillsets_mcp/install.py` | Repository probing and configuration rendering |
 | `pyproject.toml` | Dependencies, pytest config, build backend |
 | `.copier-answers.yml` | Template answers (regenerated on `copier update`) |
 
@@ -67,6 +69,7 @@ uv run skillsets-mcp check --config examples/basic.toml  # validate every group
 | `catalog` | List the skills the configured skillset resolves to |
 | `check` | Validate every group, report missing sources, duplicate/circular references and overridden skillsets |
 | `sync` | Fetch every git source into the cache and write `skills.lock.toml` |
+| `install` | Probe a repository, render a pinned configuration and write it to `conf.d` (`--list`, `--skillset`, `--to`, `--pin`, `--ref`, `--force`) |
 
 Configuration comes from the discovery hierarchy above, or from `--config`
 (repeatable) / `SKILLSETS_CONFIG`; the cache from `--cache`, `SKILLSETS_CACHE`, or

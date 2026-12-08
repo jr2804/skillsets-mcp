@@ -21,7 +21,8 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`                  |
 | Skill resolution       | `src/skillsets_mcp/catalog.py`                                  | `SKILL_FILE`, `MAX_DEPTH`, `expand_groups`, `resolve_group`, `resolve_skillset`, `discover_skills` |
 | MCP surface            | `src/skillsets_mcp/server.py`                                   | `build_server`, `list_skills`, `read_skill`    |
-| Reference config       | `examples/{basic,composed}.toml`                                 | `[groups.*]`, `[skillset]`                     |
+| Reference config       | `examples/{basic,composed}.toml`                                 | `[groups.*]`, `[skillset]`/`[skillsets.*]`    |
+| Repository install     | `src/skillsets_mcp/install.py`                                  | `probe`, `install`, `render`, `CONFIG_FILES`, `MARKER` |
 | Test suite             | `tests/`                                                        | `test_*.py`, `conftest.py`                      |
 | Project metadata       | `pyproject.toml`                                                | `[project]`, `[tool.pytest.ini_options]`        |
 | Linter/formatter       | `ruff.toml`                                                     | Ruff rule selection, line length                |
