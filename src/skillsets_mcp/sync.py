@@ -62,9 +62,11 @@ def materialise(source: GitSource, target: Path, *, subdirs: Sequence[str] | Non
 
 
 def _set_sparse(target: Path, subdirs: Sequence[str] | None) -> None:
+    sparse = target / ".git" / "info" / "sparse-checkout"
     if subdirs:
-        _git("-C", str(target), "sparse-checkout", "set", "--cone", *subdirs)
-    elif (target / ".git" / "info" / "sparse-checkout").exists():
+        current = _git("-C", str(target), "sparse-checkout", "list").split() if sparse.exists() else ()
+        _git("-C", str(target), "sparse-checkout", "set", "--cone", *dict.fromkeys((*current, *subdirs)))
+    elif sparse.exists():
         _git("-C", str(target), "sparse-checkout", "disable")
 
 

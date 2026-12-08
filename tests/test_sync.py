@@ -27,6 +27,25 @@ def test_materialise_clones_and_updates(tmp_path: Path, monkeypatch: pytest.Monk
     assert calls[-1] == ("-C", str(target), "rev-parse", "HEAD")
 
 
+def test_materialise_grows_the_sparse_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_git(*args: str) -> str:
+        calls.append(args)
+        if args[-2:] == ("rev-parse", "HEAD"):
+            return "abc123\n"
+        if args[-1:] == ("list",):
+            return "a\nb\n"
+        return ""
+
+    monkeypatch.setattr(sync_module, "_git", fake_git)
+    target = tmp_path / "repo"
+    (target / ".git" / "info").mkdir(parents=True)
+    (target / ".git" / "info" / "sparse-checkout").write_text("x", encoding="utf-8")
+    materialise(SOURCE, target, subdirs=("c",))
+    assert ("-C", str(target), "sparse-checkout", "set", "--cone", "a", "b", "c") in calls
+
+
 def test_materialise_reuses_an_existing_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, ...]] = []
     monkeypatch.setattr(sync_module, "_git", recorder(calls))
