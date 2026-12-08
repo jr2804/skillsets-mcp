@@ -131,15 +131,15 @@ sibling `*.toml`, and `conf.d/*.toml`, with the same reverse-alphabetical orderi
 
 ## Sync, then serve
 
-Git sources are cloned on demand, never on startup:
+Git sources are cloned on demand through [dulwich](https://www.dulwich.io/), never
+on startup — no git executable is required:
 
 ```bash
 uvx skillsets-mcp sync
 uvx skillsets-mcp serve
 ```
 
-`sync` materialises one sparse, blob-less checkout per repository (and ref) under the
-cache — `--cache`, `SKILLSETS_CACHE`, or `~/.cache/skillsets` — and records the
+`sync` materialises one shallow checkout per repository (and ref) under the cache — `--cache`, `SKILLSETS_CACHE`, or `~/.cache/skillsets` — and records the
 resolved commits in `skills.lock.toml` beside it. `serve`, `catalog` and `check` only
 read that cache, so they are safe to run offline; an unsynced repository makes them
 fail with an instruction to run `sync`. Local sources need no sync at all.
@@ -264,7 +264,8 @@ skillsets-mcp/
 │   ├── config.py               # groups + skillset interpretation
 │   ├── sources.py              # source syntax -> local/git sources
 │   ├── cache.py                # cache layout and skills.lock.toml
-│   ├── sync.py                 # sparse git checkouts
+│   ├── git.py                  # dulwich clone/fetch (no git executable)
+│   ├── sync.py                 # clone or update the cache checkouts
 │   ├── catalog.py              # discovery, shadowing, skill resolution
 │   ├── server.py               # FastMCP server, extension + tools
 │   └── cli/                    # Cyclopts CLI (app, args, commands)

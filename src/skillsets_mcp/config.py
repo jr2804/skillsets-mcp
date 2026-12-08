@@ -105,10 +105,7 @@ def _missing(cwd: Path, home: Path) -> str:
         None,
     )
     user = HIERARCHY.writable_location("user", cwd=cwd, home=home)
-    return (
-        f"no configuration found — create {project or cwd / HIERARCHY.entry} "
-        f"or {user or home / HIERARCHY.entry} — or pass --config"
-    )
+    return f"no configuration found — create {project or cwd / HIERARCHY.entry} or {user or home / HIERARCHY.entry} — or pass --config"
 
 
 def discover_config(cwd: Path, home: Path) -> list[Path]:

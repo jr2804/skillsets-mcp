@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
+from skillsets_mcp import git
 from skillsets_mcp import sync as sync_module
 from skillsets_mcp.cache import source_dir
 from skillsets_mcp.errors import SyncError
@@ -17,42 +16,27 @@ from skillsets_mcp.sync import materialise, sync_sources
 SOURCE = GitSource(locator="owner/repo/skills/x", url="https://github.com/owner/repo.git", subdir="skills/x")
 
 
-def test_materialise_clones_and_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, ...]] = []
-    monkeypatch.setattr(sync_module, "_git", recorder(calls))
+def test_materialise_clones_a_new_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str, str | None]] = []
+    monkeypatch.setattr(sync_module.git, "clone", lambda url, target, *, ref=None: calls.append((url, str(target), ref)))
+    monkeypatch.setattr(sync_module.git, "head", lambda target: "abc123")
     target = tmp_path / "cache" / "repo"
-    assert materialise(SOURCE, target, subdirs=("skills/x",)) == "abc123"
-    assert calls[0][:2] == ("clone", "--filter=blob:none")
-    assert ("-C", str(target), "sparse-checkout", "set", "--cone", "skills/x") in calls
-    assert calls[-1] == ("-C", str(target), "rev-parse", "HEAD")
+    assert materialise(SOURCE, target) == "abc123"
+    assert calls == [("https://github.com/owner/repo.git", str(target), None)]
 
 
-def test_materialise_grows_the_sparse_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, ...]] = []
+def test_materialise_updates_an_existing_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str | None]] = []
 
-    def fake_git(*args: str) -> str:
-        calls.append(args)
-        if args[-2:] == ("rev-parse", "HEAD"):
-            return "abc123\n"
-        if args[-1:] == ("list",):
-            return "a\nb\n"
-        return ""
+    def update(target: Path, *, ref: str | None = None) -> str:
+        calls.append((str(target), ref))
+        return "def456"
 
-    monkeypatch.setattr(sync_module, "_git", fake_git)
-    target = tmp_path / "repo"
-    (target / ".git" / "info").mkdir(parents=True)
-    (target / ".git" / "info" / "sparse-checkout").write_text("x", encoding="utf-8")
-    materialise(SOURCE, target, subdirs=("c",))
-    assert ("-C", str(target), "sparse-checkout", "set", "--cone", "a", "b", "c") in calls
-
-
-def test_materialise_reuses_an_existing_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, ...]] = []
-    monkeypatch.setattr(sync_module, "_git", recorder(calls))
+    monkeypatch.setattr(sync_module.git, "update", update)
     target = tmp_path / "repo"
     (target / ".git").mkdir(parents=True)
-    materialise(SOURCE, target)
-    assert all(call[0] != "clone" for call in calls)
+    assert materialise(SOURCE, target) == "def456"
+    assert calls == [(str(target), None)]
 
 
 def test_materialise_rejects_a_foreign_directory(tmp_path: Path) -> None:
@@ -62,48 +46,28 @@ def test_materialise_rejects_a_foreign_directory(tmp_path: Path) -> None:
         materialise(SOURCE, target)
 
 
-def test_materialise_without_subdir_disables_sparse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, ...]] = []
-    monkeypatch.setattr(sync_module, "_git", recorder(calls))
+def test_materialise_removes_a_failed_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(url: str, target: Path, *, ref: str | None = None) -> None:
+        (target / ".git").mkdir(parents=True)
+        raise git.GitError("boom")
+
+    monkeypatch.setattr(sync_module.git, "clone", fail)
     target = tmp_path / "repo"
-    (target / ".git" / "info").mkdir(parents=True)
-    (target / ".git" / "info" / "sparse-checkout").write_text("x", encoding="utf-8")
-    materialise(SOURCE, target)
-    assert ("-C", str(target), "sparse-checkout", "disable") in calls
+    with pytest.raises(SyncError, match="cannot clone https://github.com/owner/repo.git: boom"):
+        materialise(SOURCE, target)
+    assert not target.exists()
 
 
-def test_materialise_without_subdir_and_without_sparse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, ...]] = []
-    monkeypatch.setattr(sync_module, "_git", recorder(calls))
+def test_materialise_keeps_a_checkout_when_the_fetch_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(target: Path, *, ref: str | None = None) -> str:
+        raise git.GitError("offline")
+
+    monkeypatch.setattr(sync_module.git, "update", fail)
     target = tmp_path / "repo"
     (target / ".git").mkdir(parents=True)
-    materialise(SOURCE, target)
-    assert not any("sparse-checkout" in call for call in calls)
-
-
-def test_git_failure_reports_the_last_line(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        sync_module.subprocess,
-        "run",
-        lambda *args, **kwargs: SimpleNamespace(returncode=128, stdout="", stderr="fatal: nope\nmore detail\n"),
-    )
-    with pytest.raises(SyncError, match="failed: more detail"):
-        sync_module._git("fetch")
-
-
-def test_git_failure_without_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sync_module.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=3, stdout="", stderr=""))
-    with pytest.raises(SyncError, match="exit code 3"):
-        sync_module._git("fetch")
-
-
-def test_git_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    def explode(*args: object, **kwargs: object) -> None:
-        raise FileNotFoundError
-
-    monkeypatch.setattr(sync_module.subprocess, "run", explode)
-    with pytest.raises(SyncError, match="not installed"):
-        sync_module._git("fetch")
+    with pytest.raises(SyncError, match="cannot fetch https://github.com/owner/repo.git: offline"):
+        materialise(SOURCE, target)
+    assert target.exists()
 
 
 def test_sync_sources_local_only(tmp_path: Path) -> None:
@@ -114,58 +78,55 @@ def test_sync_sources_local_only(tmp_path: Path) -> None:
 
 
 def test_sync_sources_groups_one_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, ...]] = []
-    monkeypatch.setattr(sync_module, "_git", recorder(calls))
+    calls: list[Path] = []
+
+    def fake(source: GitSource, target: Path) -> str:
+        calls.append(target)
+        return "abc123"
+
+    monkeypatch.setattr(sync_module, "materialise", fake)
     first = GitSource(locator="owner/repo/a", url="https://github.com/owner/repo.git", subdir="a")
     second = GitSource(locator="owner/repo/b", url="https://github.com/owner/repo.git", subdir="b")
     result = sync_sources([first, second], tmp_path)
     assert result.commits == {"owner/repo/a": "abc123", "owner/repo/b": "abc123"}
-    assert len([call for call in calls if call[0] == "clone"]) == 1
-    assert ("-C", str(source_dir(tmp_path, first)), "sparse-checkout", "set", "--cone", "a", "b") in calls
+    assert calls == [source_dir(tmp_path, first)]
     assert result.lock is not None
+    assert 'commit = "abc123"' in result.lock.read_text(encoding="utf-8")
 
 
-def test_sync_sources_whole_repo_wins_over_subdirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, ...]] = []
-    monkeypatch.setattr(sync_module, "_git", recorder(calls))
-    whole = GitSource(locator="owner/repo", url="https://github.com/owner/repo.git")
-    narrow = GitSource(locator="owner/repo/a", url="https://github.com/owner/repo.git", subdir="a")
-    sync_sources([whole, narrow], tmp_path)
-    assert not any("sparse-checkout" in call for call in calls)
+def test_sync_sources_separates_refs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
 
+    def fake(source: GitSource, target: Path) -> str:
+        calls.append(source.locator)
+        return source.locator
 
-def recorder(calls: list[tuple[str, ...]], *, rev: str = "abc123\n") -> Callable[..., str]:
-    def fake_git(*args: str) -> str:
-        calls.append(args)
-        return rev if args[-2:] == ("rev-parse", "HEAD") else ""
-
-    return fake_git
+    monkeypatch.setattr(sync_module, "materialise", fake)
+    first = GitSource(locator="owner/repo/a", url="https://github.com/owner/repo.git", ref="v1")
+    second = GitSource(locator="owner/repo/b", url="https://github.com/owner/repo.git", ref="v2")
+    result = sync_sources([first, second], tmp_path)
+    assert calls == ["owner/repo/a", "owner/repo/b"]
+    assert len(result.commits) == 2
 
 
 def test_sync_sources_optional_failure_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(*args: str) -> str:
-        raise SyncError("git fetch failed: nope")
+    def fail(source: GitSource, target: Path) -> str:
+        raise SyncError("cannot fetch https://github.com/owner/repo.git: nope")
 
-    monkeypatch.setattr(sync_module, "_git", fail)
+    monkeypatch.setattr(sync_module, "materialise", fail)
     optional = GitSource(locator="owner/repo", url="https://github.com/owner/repo.git", optional=True)
     result = sync_sources([optional], tmp_path)
     assert result.commits == {}
-    assert result.skipped == (("owner/repo", "git fetch failed: nope"),)
+    assert result.skipped == (("owner/repo", "cannot fetch https://github.com/owner/repo.git: nope"),)
     assert result.lock is None
 
 
 def test_sync_sources_strict_failure_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(*args: str) -> str:
+    def fail(source: GitSource, target: Path) -> str:
         raise SyncError("nope")
 
-    monkeypatch.setattr(sync_module, "_git", fail)
+    monkeypatch.setattr(sync_module, "materialise", fail)
     strict = GitSource(locator="owner/repo", url="https://github.com/owner/repo.git")
     optional = GitSource(locator="owner/repo", url="https://github.com/owner/repo.git", optional=True)
     with pytest.raises(SyncError, match="nope"):
         sync_sources([strict, optional], tmp_path)
-
-
-def test_git_returns_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sync_module.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="abc\n", stderr=""))
-
-    assert sync_module._git("--version") == "abc\n"

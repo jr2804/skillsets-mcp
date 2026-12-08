@@ -194,7 +194,12 @@ def install(
         return
     try:
         target, names, changed = installer.install(
-            repo, to=to, pin=pin, ref=ref, force=force, skillset=skillset,
+            repo,
+            to=to,
+            pin=pin,
+            ref=ref,
+            force=force,
+            skillset=skillset,
         )
     except SkillsetsError as exc:
         raise _fail(exc) from exc

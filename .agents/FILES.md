@@ -18,6 +18,7 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | Configuration loader   | `src/skillsets_mcp/config.py`                                   | `CONFIG_ENV`, `HIERARCHY`, `config_paths`, `discover_config`, `load_config` (delegating to the external `config_hierarchy` package) |
 | Source parsing         | `src/skillsets_mcp/sources.py`                                  | `parse_source`, `GitSource`, `LocalSource`     |
 | Cache and lock         | `src/skillsets_mcp/cache.py`                                    | `CACHE_ENV`, `LOCK_NAME`, `source_dir`, `write_lock` |
+| Git access             | `src/skillsets_mcp/git.py`                                      | `clone`, `update`, `head`, `origin`, `tag_at_head` (dulwich) |
 | Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`                  |
 | Skill resolution       | `src/skillsets_mcp/catalog.py`                                  | `SKILL_FILE`, `MAX_DEPTH`, `expand_groups`, `resolve_group`, `resolve_skillset`, `discover_skills` |
 | MCP surface            | `src/skillsets_mcp/server.py`                                   | `build_server`, `list_skills`, `read_skill`    |

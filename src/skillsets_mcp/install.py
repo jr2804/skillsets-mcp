@@ -18,13 +18,13 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 import tempfile
 import tomllib
 from contextlib import chdir
 from dataclasses import dataclass
 from pathlib import Path
 
+from skillsets_mcp import git
 from skillsets_mcp.catalog import expand_groups, resolve_skillset
 from skillsets_mcp.config import Config, Group, Skillset, load_config
 from skillsets_mcp.errors import ConfigError, SkillsetsError
@@ -58,25 +58,6 @@ class Probe:
         return f"{self.owner}/{self.name}" if self.owner else self.name
 
 
-def probe(repo: str, *, ref: str | None = None) -> Probe:
-    """Find and load the configuration a repository advertises."""
-    local = Path(repo).expanduser()
-    if local.is_dir():
-        root = local.resolve()
-        url = _git(root, "remote", "get-url", "origin")
-        owner, name = _identity(url, root) if url is not None else (None, root.name)
-        commit = _git(root, "rev-parse", "HEAD")
-        return _load(root, owner, name, url, commit)
-    source = parse_source(repo, where="install")
-    if not isinstance(source, GitSource):
-        raise ConfigError(f"install needs a repository, not the local path {repo!r}")
-    if ref is not None and source.ref is not None:
-        raise ConfigError(f"{repo!r} names a ref twice")
-    clone = _clone(source.url, ref if ref is not None else source.ref)
-    owner, name = _identity(source.url, clone)
-    return _load(clone, owner, name, source.url, _git(clone, "rev-parse", "HEAD"))
-
-
 def install(
     repo: str,
     *,
@@ -103,6 +84,28 @@ def install(
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8", newline="\n")
     return target, names, True
+
+
+def probe(repo: str, *, ref: str | None = None) -> Probe:
+    """Find and load the configuration a repository advertises."""
+    local = Path(repo).expanduser()
+    if local.is_dir():
+        root = local.resolve()
+        try:
+            url = git.origin(root)
+            commit = git.head(root)
+        except git.GitError as exc:
+            raise ConfigError(f"{root} is not a git checkout — install needs one: {exc}") from exc
+        owner, name = _identity(url, root) if url is not None else (None, root.name)
+        return _load(root, owner, name, url, commit)
+    source = parse_source(repo, where="install")
+    if not isinstance(source, GitSource):
+        raise ConfigError(f"install needs a repository, not the local path {repo!r}")
+    if ref is not None and source.ref is not None:
+        raise ConfigError(f"{repo!r} names a ref twice")
+    clone = _clone(source.url, ref if ref is not None else source.ref)
+    owner, name = _identity(source.url, clone)
+    return _load(clone, owner, name, source.url, git.head(clone))
 
 
 def describe(found: Probe, *, cache_root: Path) -> list[str]:
@@ -224,10 +227,7 @@ def _render_source(source: SkillSource, *, found: Probe, pin: str | None) -> str
         resolved = source.path if source.path.is_absolute() else (found.root / source.path)
         resolved = resolved.resolve()
         if not resolved.is_relative_to(found.root) or found.url is None:
-            raise ConfigError(
-                f"source {source.locator!r} is outside the repository — "
-                "an installable configuration may only use paths inside it"
-            )
+            raise ConfigError(f"source {source.locator!r} is outside the repository — an installable configuration may only use paths inside it")
         subdir = resolved.relative_to(found.root).as_posix()
         locator = f"{found.label}/{subdir}" + (f"@{pin}" if pin else "")
         return json.dumps(locator)
@@ -247,7 +247,10 @@ def _pin(found: Probe, *, pin: str, ref: str | None) -> str | None:
     if pin == "tag":
         if ref is not None:
             return ref
-        tag = _git(found.root, "describe", "--tags", "--exact-match")
+        try:
+            tag = git.tag_at_head(found.root)
+        except git.GitError:
+            tag = None
         if tag is None:
             raise ConfigError("--pin tag needs the repository at a tag; pass --ref <tag>")
         return tag
@@ -282,22 +285,9 @@ def _same_repo(left: str, right: str) -> bool:
 def _clone(url: str, ref: str | None) -> Path:
     temporary = Path(tempfile.mkdtemp(prefix="skillsets-install-"))
     root = temporary / "repo"
-    command = [shutil.which("git") or "git", "clone", "--quiet", "--depth", "1"]
-    if ref is not None:
-        command += ["--branch", ref]
-    command += [url, str(root)]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
-    except FileNotFoundError as exc:
-        raise ConfigError("git is not installed or not on PATH") from exc
-    if result.returncode != 0:
+        git.clone(url, root, ref=ref)
+    except git.GitError as exc:
         shutil.rmtree(temporary, ignore_errors=True)
-        raise ConfigError(f"cannot clone {url}: {result.stderr.strip()}")
+        raise ConfigError(f"cannot clone {url}: {exc}") from exc
     return root
-
-
-def _git(root: Path, *args: str) -> str | None:
-    if shutil.which("git") is None:
-        return None
-    result = subprocess.run([shutil.which("git") or "git", "-C", str(root), *args], capture_output=True, text=True, check=False)
-    return result.stdout.strip() if result.returncode == 0 else None

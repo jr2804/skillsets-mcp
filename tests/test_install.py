@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from dulwich import porcelain
 
 from skillsets_mcp import install as installer
 from skillsets_mcp.config import load_config
 from skillsets_mcp.errors import ConfigError
-
-pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
 CONFIG = """\
 [groups.base]
@@ -32,45 +29,6 @@ groups = ["base"]
 title = "Beta Writer"
 groups = ["layered"]
 """
-
-
-def git_repo(root: Path, *, remote: str | None = "https://github.com/acme/lib.git") -> Path:
-    """Turn 'root' into a git repository with one commit."""
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "skills" / "alpha").mkdir(parents=True, exist_ok=True)
-    (root / "skills" / "alpha" / "SKILL.md").write_text(
-        "---\nname: alpha\ndescription: A test skill.\n---\n\n# alpha\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    (root / "skillsets.toml").write_text(CONFIG, encoding="utf-8", newline="\n")
-    run(root, "init", "-q")
-    run(root, "add", ".")
-    run(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "initial")
-    if remote is not None:
-        run(root, "remote", "add", "origin", remote)
-    return root
-
-
-def run(root: Path, *args: str) -> None:
-    subprocess.run([shutil.which("git") or "git", "-C", str(root), *args], check=True, capture_output=True)
-
-
-def probe_of(tmp_path: Path, text: str = CONFIG, *, url: str | None = "https://github.com/acme/lib.git") -> installer.Probe:
-    """A probe around a written configuration, without touching git."""
-    root = tmp_path / "repo"
-    root.mkdir(exist_ok=True)
-    file = root / "skillsets.toml"
-    file.write_text(text, encoding="utf-8", newline="\n")
-    return installer.Probe(
-        root=root,
-        owner="acme" if url else None,
-        name="lib",
-        url=url,
-        commit="abc123",
-        config_files=(file,),
-        config=load_config([file]),
-    )
 
 
 def test_render_pins_repository_sources(tmp_path: Path) -> None:
@@ -132,7 +90,7 @@ def test_pin_variants(tmp_path: Path) -> None:
 
 def test_pin_reads_the_exact_tag(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
-    run(root, "tag", "v1")
+    porcelain.tag_create(str(root), "v1")
     probe = installer.probe(str(root))
     assert installer._pin(probe, pin="tag", ref=None) == "v1"
 
@@ -170,9 +128,7 @@ def test_probe_local_repository_without_a_remote(tmp_path: Path) -> None:
 
 def test_probe_reads_pyproject_paths(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
-    (root / "pyproject.toml").write_text(
-        '[tool.skillsets]\nconfigs = ["skillsets.toml"]\n', encoding="utf-8", newline="\n"
-    )
+    (root / "pyproject.toml").write_text('[tool.skillsets]\nconfigs = ["skillsets.toml"]\n', encoding="utf-8", newline="\n")
     assert installer.probe(str(root)).config_files == (root / "skillsets.toml",)
 
 
@@ -191,9 +147,7 @@ def test_probe_rejects_a_bad_pyproject_table(tmp_path: Path) -> None:
 
 def test_probe_rejects_a_missing_pyproject_config(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
-    (root / "pyproject.toml").write_text(
-        '[tool.skillsets]\nconfigs = ["missing.toml"]\n', encoding="utf-8", newline="\n"
-    )
+    (root / "pyproject.toml").write_text('[tool.skillsets]\nconfigs = ["missing.toml"]\n', encoding="utf-8", newline="\n")
     with pytest.raises(ConfigError, match="missing file"):
         installer.probe(str(root))
 
@@ -229,15 +183,6 @@ def test_probe_clones_a_git_url(tmp_path: Path) -> None:
     assert probe.name == "repo"
 
 
-def test_clone_reports_missing_git(monkeypatch: pytest.MonkeyPatch) -> None:
-    def missing(*args: object, **kwargs: object) -> None:
-        raise FileNotFoundError
-
-    monkeypatch.setattr(installer.subprocess, "run", missing)
-    with pytest.raises(ConfigError, match="git is not installed"):
-        installer._clone("https://example.invalid/x/y.git", None)
-
-
 def test_clone_failure(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="cannot clone"):
         installer._clone(str(tmp_path / "missing"), None)
@@ -245,9 +190,11 @@ def test_clone_failure(tmp_path: Path) -> None:
         installer._clone(str(tmp_path / "missing"), "main")
 
 
-def test_git_is_optional(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(installer.shutil, "which", lambda name: None)
-    assert installer._git(tmp_path, "rev-parse", "HEAD") is None
+def test_probe_rejects_a_plain_directory(tmp_path: Path) -> None:
+    root = tmp_path / "plain"
+    root.mkdir()
+    with pytest.raises(ConfigError, match="not a git checkout"):
+        installer.probe(str(root))
 
 
 def test_install_writes_pins_and_is_idempotent(tmp_path: Path) -> None:
@@ -292,6 +239,31 @@ def test_install_uses_the_default_target(tmp_path: Path, monkeypatch: pytest.Mon
     assert written == tmp_path / ".config" / "skillsets" / "conf.d" / "acme-lib.toml"
 
 
+def git_repo(root: Path, *, remote: str | None = "https://github.com/acme/lib.git") -> Path:
+    """Turn 'root' into a git repository with one commit."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "skills" / "alpha").mkdir(parents=True, exist_ok=True)
+    (root / "skills" / "alpha" / "SKILL.md").write_text(
+        "---\nname: alpha\ndescription: A test skill.\n---\n\n# alpha\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (root / "skillsets.toml").write_text(CONFIG, encoding="utf-8", newline="\n")
+    repo = porcelain.init(str(root))
+    porcelain.add(repo, paths=["skills/alpha/SKILL.md", "skillsets.toml"])
+    porcelain.commit(
+        repo,
+        message=b"initial",
+        author=b"Test <test@example.com>",
+        committer=b"Test <test@example.com>",
+    )
+    if remote is not None:
+        config = repo.get_config()
+        config.set((b"remote", b"origin"), b"url", remote.encode())
+        config.write_to_path()
+    return root
+
+
 def test_describe_counts_and_reports_unresolved(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
     lines = installer.describe(probe, cache_root=tmp_path / "cache")
@@ -299,7 +271,22 @@ def test_describe_counts_and_reports_unresolved(tmp_path: Path) -> None:
     local = probe_of(tmp_path, CONFIG.replace('"acme/lib/skills/base"', '"skills"'))
     skill = local.root / "skills" / "alpha"
     skill.mkdir(parents=True, exist_ok=True)
-    (skill / "SKILL.md").write_text(
-        "---\nname: alpha\ndescription: A test skill.\n---\n\n# alpha\n", encoding="utf-8", newline="\n"
-    )
+    (skill / "SKILL.md").write_text("---\nname: alpha\ndescription: A test skill.\n---\n\n# alpha\n", encoding="utf-8", newline="\n")
     assert "1 skills" in installer.describe(local, cache_root=tmp_path / "cache")[0]
+
+
+def probe_of(tmp_path: Path, text: str = CONFIG, *, url: str | None = "https://github.com/acme/lib.git") -> installer.Probe:
+    """A probe around a written configuration, without touching git."""
+    root = tmp_path / "repo"
+    root.mkdir(exist_ok=True)
+    file = root / "skillsets.toml"
+    file.write_text(text, encoding="utf-8", newline="\n")
+    return installer.Probe(
+        root=root,
+        owner="acme" if url else None,
+        name="lib",
+        url=url,
+        commit="abc123",
+        config_files=(file,),
+        config=load_config([file]),
+    )

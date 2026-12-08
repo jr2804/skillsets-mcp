@@ -119,9 +119,9 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    (duplicate names, unknown keys, unknown skillset/group references, duplicate
    references, group cycles, and several skillsets without a choice) get our messages.
 5. **`serve` never fetches.** `serve`, `catalog` and `check` read the cache only;
-   `sync` is the only command that fetches — it materialises sparse git checkouts under
-   `SKILLSETS_CACHE` and records commits in `skills.lock.toml`; `install` only writes a
-   configuration file. Both MCP surfaces stay
+   `sync` is the only command that fetches — it materialises shallow checkouts under
+   `SKILLSETS_CACHE` (through dulwich, no git executable) and records commits in
+   `skills.lock.toml`; `install` only writes a configuration file. Both MCP surfaces stay
    complete: everything reachable through the skills extension is reachable through
    `read_skill`.
 6. **Only `server.py` builds the server.** `catalog.py` may use the FastMCP `Skill`
@@ -157,10 +157,14 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
 15. **Config discovery is an external package.** `config-hierarchy` (PyPI, import
     `config_hierarchy`, source `jr2804/config-hierarchy`) owns discovery, `--config`
     expansion and table merging/overlay. Do not vendor or reimplement it here;
-    `src/skillsets_mcp/config.py` only interprets `[groups]` and `[skillset]`. It uses
+    `src/skillsets_mcp/config.py` only interprets `[groups]` and `[skillset]`/`[skillsets.<name>]`. It uses
     `Hierarchy.for_app(..., system_root=None, search_parents=False, use_xdg=False)`
     to keep the documented hierarchy; turning on parent, system or XDG
     discovery is a deliberate behavior change, not a refactor.
+16. **Git is dulwich, never an executable.** `src/skillsets_mcp/git.py` is the only
+    module that touches dulwich; `sync` and `install` must not shell out to `git`.
+    HTTPS credentials come from `~/.git-credentials`; SSH URLs need the
+    `dulwich[ssh]` extra, which this package does not install.
 
 ## Child DOX Index
 

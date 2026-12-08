@@ -51,6 +51,18 @@ def resolve_skillset(config: Config, cache_root: Path, name: str | None = None) 
     return Resolution(skillset=skillset, sources=tuple(reports), skills=tuple(skills))
 
 
+def resolve_group(groups: Mapping[str, Group], name: str, cache_root: Path) -> list[SourceReport]:
+    """Resolve one group, including the groups it references."""
+    return _resolve_groups(groups, [name], cache_root)
+
+
+def _resolve_groups(groups: Mapping[str, Group], names: Sequence[str], cache_root: Path) -> list[SourceReport]:
+    reports: list[SourceReport] = []
+    for group in expand_groups(groups, names):
+        reports.extend(_resolve_sources(group, cache_root))
+    return reports
+
+
 def expand_groups(groups: Mapping[str, Group], names: Sequence[str]) -> list[Group]:
     """Expand group references: referenced groups first, then the group, each once."""
     expanded: list[Group] = []
@@ -68,18 +80,6 @@ def expand_groups(groups: Mapping[str, Group], names: Sequence[str]) -> list[Gro
     for name in names:
         visit(name)
     return expanded
-
-
-def resolve_group(groups: Mapping[str, Group], name: str, cache_root: Path) -> list[SourceReport]:
-    """Resolve one group, including the groups it references."""
-    return _resolve_groups(groups, [name], cache_root)
-
-
-def _resolve_groups(groups: Mapping[str, Group], names: Sequence[str], cache_root: Path) -> list[SourceReport]:
-    reports: list[SourceReport] = []
-    for group in expand_groups(groups, names):
-        reports.extend(_resolve_sources(group, cache_root))
-    return reports
 
 
 def _resolve_sources(group: Group, cache_root: Path) -> list[SourceReport]:

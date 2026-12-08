@@ -16,6 +16,7 @@ classifiers = [
 dependencies = [
     "config-hierarchy>=2026.12.5",
     "cyclopts>=5.0.0",
+    "dulwich>=1.2.22",
     "fastmcp>=4.2.0",
 ]
 

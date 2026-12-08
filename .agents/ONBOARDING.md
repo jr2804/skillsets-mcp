@@ -48,6 +48,7 @@ uv run skillsets-mcp install --list jr2804/sdo-skills  # inspect a repository
 | `examples/basic.toml` | Reference groups and skillset |
 | `src/skillsets_mcp/config.py` | Groups/skillset interpretation over `config_hierarchy` |
 | `src/skillsets_mcp/sources.py` | Source syntax |
+| `src/skillsets_mcp/git.py` | dulwich wrappers — no git executable |
 | `src/skillsets_mcp/install.py` | Repository probing and configuration rendering |
 | `pyproject.toml` | Dependencies, pytest config, build backend |
 | `.copier-answers.yml` | Template answers (regenerated on `copier update`) |
