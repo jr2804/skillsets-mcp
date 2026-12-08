@@ -53,7 +53,7 @@ def git_repo(root: Path, *, remote: str | None = "https://github.com/acme/lib.gi
 
 
 def run(root: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)  # noqa: S603, S607
+    subprocess.run([shutil.which("git") or "git", "-C", str(root), *args], check=True, capture_output=True)
 
 
 def probe_of(tmp_path: Path, text: str = CONFIG, *, url: str | None = "https://github.com/acme/lib.git") -> installer.Probe:

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import subprocess  # noqa: S404
+import shutil
+import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,9 +72,9 @@ def _set_sparse(target: Path, subdirs: Sequence[str] | None) -> None:
 
 
 def _git(*args: str) -> str:
-    cmd = ("git", *args)
+    cmd = (shutil.which("git") or "git", *args)
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603, S607
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     except FileNotFoundError as exc:
         raise SyncError("git is not installed or not on PATH") from exc
     if result.returncode != 0:

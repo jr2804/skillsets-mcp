@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess  # noqa: S404
+import subprocess
 import tempfile
 import tomllib
 from contextlib import chdir
@@ -282,12 +282,12 @@ def _same_repo(left: str, right: str) -> bool:
 def _clone(url: str, ref: str | None) -> Path:
     temporary = Path(tempfile.mkdtemp(prefix="skillsets-install-"))
     root = temporary / "repo"
-    command = ["git", "clone", "--quiet", "--depth", "1"]
+    command = [shutil.which("git") or "git", "clone", "--quiet", "--depth", "1"]
     if ref is not None:
         command += ["--branch", ref]
     command += [url, str(root)]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603, S607
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
     except FileNotFoundError as exc:
         raise ConfigError("git is not installed or not on PATH") from exc
     if result.returncode != 0:
@@ -299,5 +299,5 @@ def _clone(url: str, ref: str | None) -> Path:
 def _git(root: Path, *args: str) -> str | None:
     if shutil.which("git") is None:
         return None
-    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)  # noqa: S603, S607
+    result = subprocess.run([shutil.which("git") or "git", "-C", str(root), *args], capture_output=True, text=True, check=False)
     return result.stdout.strip() if result.returncode == 0 else None

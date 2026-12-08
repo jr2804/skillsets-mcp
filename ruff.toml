@@ -61,7 +61,12 @@ ignore = [
 
 [lint.per-file-ignores]
 # Use of assert statements in tests is pytest default behavior
-"tests/**/*.py" = ["S101"]
+"tests/**/*.py" = ["S101", "S603", "S607"]
+
+# git is the only external process these modules run; the executable is
+# resolved with shutil.which and arguments are passed as a list, never a shell.
+"src/skillsets_mcp/install.py" = ["S404", "S603"]
+"src/skillsets_mcp/sync.py" = ["S404", "S603"]
 
 [lint.pylint]
 max-locals = 20
