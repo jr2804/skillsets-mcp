@@ -50,9 +50,14 @@ jobs:
       run: mise docs
     - name: Setup Pages
       uses: actions/configure-pages@v6
+    # A rerun re-uploads the artifact; a per-attempt name keeps deploy-pages
+    # from finding two artifacts called "github-pages" in the same run.
     - name: Upload artifact
       uses: actions/upload-pages-artifact@v5
       with:
         path: site/
+        name: github-pages-${{ github.run_attempt }}
     - id: deployment
       uses: actions/deploy-pages@v5
+      with:
+        artifact_name: github-pages-${{ github.run_attempt }}
