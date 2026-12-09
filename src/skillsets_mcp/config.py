@@ -31,6 +31,9 @@ class Group:
     name: str
     sources: tuple[SkillSource, ...]
     groups: tuple[str, ...] = ()
+    #: The directory of the file that declared the group; relative local sources
+    #: resolve against it, never against the working directory.
+    base: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -168,7 +171,7 @@ def _group(entry: TableEntry) -> Group:
     groups = _string_list(entry.body, "groups", where) if "groups" in entry.body else ()
     if not sources and not groups:
         raise ConfigError(f"{where}: needs 'sources', 'groups', or both")
-    return Group(name=entry.name, sources=sources, groups=groups)
+    return Group(name=entry.name, sources=sources, groups=groups, base=entry.path.parent)
 
 
 def _sources(body: Mapping[str, Any], where: str) -> tuple[SkillSource, ...]:

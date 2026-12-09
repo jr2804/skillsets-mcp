@@ -86,7 +86,7 @@ def _resolve_sources(group: Group, cache_root: Path) -> list[SourceReport]:
     """Resolve every source of one group, in declaration order."""
     reports: list[SourceReport] = []
     for source in group.sources:
-        root, reason = source_root(source, cache_root)
+        root, reason = source_root(source, cache_root, base=group.base)
         if root is None:
             reports.append(SourceReport(group=group.name, source=source, root=None, skipped=reason))
             continue
@@ -101,10 +101,21 @@ def _resolve_sources(group: Group, cache_root: Path) -> list[SourceReport]:
     return reports
 
 
-def source_root(source: SkillSource, cache_root: Path) -> tuple[Path | None, str | None]:
-    """The directory holding a source's skills, or ``(None, reason)`` when an optional one is unavailable."""
+def source_root(
+    source: SkillSource, cache_root: Path, *, base: Path | None = None
+) -> tuple[Path | None, str | None]:
+    """The directory holding a source's skills, or ``(None, reason)`` when an optional one is unavailable.
+
+    A relative local path is resolved against ``base`` — the directory of the config
+    file that declared the group — so a configuration describes itself instead of
+    the directory the command happened to be run from. Without ``base`` (a group
+    assembled in code) the path keeps its historical meaning: relative to the
+    working directory.
+    """
     if isinstance(source, LocalSource):
         path = source.path.expanduser()
+        if not path.is_absolute() and base is not None:
+            path = base / path
         if path.is_dir():
             return path, None
         return _unavailable(source, f"does not exist: {path}")

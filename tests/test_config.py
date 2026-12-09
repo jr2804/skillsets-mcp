@@ -337,6 +337,24 @@ def test_group_needs_sources_or_groups(tmp_path: Path) -> None:
         load_config([write(tmp_path / "a.toml", text)])
 
 
+def test_group_remembers_the_file_that_declared_it(tmp_path: Path) -> None:
+    """Relative local sources resolve against the declaring file, not the working directory."""
+    project = tmp_path / "project"
+    nested = write(project / "nested" / "conf.toml", VALID)
+    path = write(project / "skillsets.toml", "[groups.extra]\nsources = ['./shared']\n[skillset]\ngroups = ['extra']\n")
+    config = load_config([nested, path])
+    assert config.groups["common"].base == nested.parent
+    assert config.groups["extra"].base == project
+
+
+def test_a_referenced_group_keeps_its_own_base(tmp_path: Path) -> None:
+    base = write(tmp_path / "shared" / "conf.toml", "[groups.base]\nsources = ['./lib']\n")
+    top = write(tmp_path / "top.toml", "[groups.top]\ngroups = ['base']\n[skillset]\ngroups = ['top']\n")
+    config = load_config([base, top])
+    assert config.groups["base"].base == tmp_path / "shared"
+    assert config.groups["top"].base == tmp_path
+
+
 def test_basic_example() -> None:
     config = load_config([Path("examples/basic.toml")])
     assert config.skillset.name == "writing"

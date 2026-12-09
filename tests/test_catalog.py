@@ -71,6 +71,36 @@ def test_source_root_local_missing(tmp_path: Path) -> None:
     assert source_root(local(missing, optional=True), tmp_path) == (None, f"does not exist: {missing}")
 
 
+def test_source_root_resolves_a_relative_path_against_the_declaring_file(tmp_path: Path, make_skill: WRITE) -> None:
+    root = make_skill("project/skills")
+    declared = tmp_path / "project" / "nested" / "conf.toml"
+    declared.parent.mkdir(parents=True)
+    relative = LocalSource(locator="../skills", path=Path("../skills"))
+    found, reason = source_root(relative, tmp_path / "cache", base=declared.parent)
+    assert reason is None
+    assert found is not None and found.resolve() == root
+
+
+def test_source_root_keeps_an_absolute_path_under_a_base(tmp_path: Path, make_skill: WRITE) -> None:
+    root = make_skill("elsewhere")
+    assert source_root(local(root), tmp_path / "cache", base=tmp_path / "project") == (root, None)
+
+
+def test_source_root_without_a_base_stays_cwd_relative(tmp_path: Path, make_skill: WRITE, monkeypatch: pytest.MonkeyPatch) -> None:
+    make_skill("here/skills")
+    monkeypatch.chdir(tmp_path / "here")
+    relative = LocalSource(locator="skills", path=Path("skills"))
+    found, reason = source_root(relative, tmp_path / "cache")
+    assert reason is None
+    assert found is not None and found.resolve() == tmp_path / "here" / "skills"
+
+
+def test_source_root_reports_the_resolved_path_when_missing(tmp_path: Path) -> None:
+    base = tmp_path / "project"
+    relative = LocalSource(locator="skills", path=Path("skills"), optional=True)
+    assert source_root(relative, tmp_path / "cache", base=base) == (None, f"does not exist: {base / 'skills'}")
+
+
 def test_source_root_git_not_synced(tmp_path: Path) -> None:
     with pytest.raises(CatalogError, match="is not synced — run skillsets-mcp sync"):
         source_root(git(), tmp_path)
