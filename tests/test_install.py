@@ -10,6 +10,7 @@ import pytest
 from dulwich import porcelain
 
 from skillsets_mcp import install as installer
+from skillsets_mcp import sources
 from skillsets_mcp.config import Config, Skillset, load_config
 from skillsets_mcp.errors import CatalogError, ConfigError
 
@@ -666,6 +667,38 @@ def test_owner_reads_every_header_shape(tmp_path: Path) -> None:
     assert installer._owner(f"{installer.MARKER} from my repo@abc123.\n") == "my repo"
 
 
+def test_install_refuses_a_same_owner_table_whose_definition_diverged(tmp_path: Path) -> None:
+    """The skip in `_merged` is only safe while the table still says what the repo says.
+
+    A group edited in the installed file — here one whose source moved elsewhere — would
+    otherwise be kept while the header keeps claiming the new pin, so `install` would
+    exit 0 over a configuration it did not write and cannot vouch for.
+    """
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    installer.install(str(root), to=target, skillset="alpha")
+    text = target.read_text(encoding="utf-8")
+    before = text.replace('"acme/lib/skills/base@', '"acme/lib/skills/moved@')
+    assert before != text
+    target.write_text(before, encoding="utf-8", newline="\n")
+    with pytest.raises(ConfigError, match="with different sources"):
+        installer.install(str(root), to=target, skillset="alpha")
+    assert target.read_text(encoding="utf-8") == before
+
+
+def test_install_keeps_a_hand_commented_table_it_did_not_change(tmp_path: Path) -> None:
+    """A comment or a reflow is a hand edit to preserve, not a different definition."""
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    installer.install(str(root), to=target, skillset="alpha")
+    text = target.read_text(encoding="utf-8")
+    commented = text.replace('\n[groups."acme-lib-base"]', '\n# the base set\n[groups."acme-lib-base"]')
+    assert commented != text
+    target.write_text(commented, encoding="utf-8", newline="\n")
+    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("alpha",), False, False)
+    assert "# the base set" in target.read_text(encoding="utf-8")
+
+
 def test_install_refuses_a_colliding_skillset_from_another_repository(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
@@ -697,6 +730,31 @@ def test_install_repeats_the_same_repository_without_colliding(tmp_path: Path) -
     assert installer.install(str(root), to=target, skillset="beta") == (target, ("beta",), True, False)
     assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False, False)
     assert len(load_config([target]).skillsets) == 2
+
+
+def test_install_refuses_a_same_owner_group_whose_child_list_diverged(tmp_path: Path) -> None:
+    """`groups = [...]` is part of a group's identity too: a different composition is a different group."""
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    installer.install(str(root), to=target)
+    text = target.read_text(encoding="utf-8")
+    before = text.replace('groups = ["acme-lib-base"]\n\n[skillsets."alpha"]', 'groups = []\n\n[skillsets."alpha"]')
+    assert before != text
+    target.write_text(before, encoding="utf-8", newline="\n")
+    with pytest.raises(ConfigError, match="with different sources"):
+        installer.install(str(root), to=target)
+
+
+def test_without_pin_agrees_with_the_source_parser() -> None:
+    """`_diverged` compares locators, so stripping a pin must be the parser's own rule."""
+    for locator in (
+        "acme/lib/skills/base@v1",
+        "acme/lib/home/me@host",
+        "acme/lib/skills/base",
+        "https://gitlab.example/tools/skills@main",
+        "git@github.com:acme/lib.git",
+    ):
+        assert installer._without_pin(locator) == sources._split_ref(locator)[0], locator
 
 
 def test_install_collides_with_a_headerless_marked_file(tmp_path: Path) -> None:

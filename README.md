@@ -381,10 +381,16 @@ another repository's `[skillsets."all"]` is refused instead —
 `…/one.toml was installed from 'acme/lib', which already declares skillset 'all' —
 install with --namespace <name> to keep both, or --force to replace the file` — and a
 marked file whose header names no repository (one edited by hand, say) is refused the
-same way rather than guessed at. So installing one repository twice stays idempotent,
-`--namespace` appends a second, prefixed set beside the first, and `--force` rewrites
-the file as just the repository being installed. Two repositories that both declare a
-skillset named `all` therefore need `--namespace` to share one target file.
+same way rather than guessed at. A hand edit that only touches prose survives: a
+table's title, description or comment may be rewritten without the next run objecting.
+What is not a hand edit is a group that names different `sources` or a different
+`groups` list than the repository declares — the file would keep a header pinning a
+commit those sources do not come from, so it is refused with
+`… already declares group 'base' with different sources` rather than kept. So installing
+one repository twice stays idempotent, `--namespace` appends a second, prefixed set
+beside the first, and `--force` rewrites the file as just the repository being
+installed. Two repositories that both declare a skillset named `all` therefore need
+`--namespace` to share one target file.
 
 `--list` shows what would be installed without writing anything, and `--list --json`
 prints the same inventory as one JSON document; `--json` without `--list` is an error.

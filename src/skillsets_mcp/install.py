@@ -327,23 +327,32 @@ def _merged(existing: str, blocks: list[Block], *, target: Path, found: Probe) -
     """``existing`` plus only the tables it does not declare yet, everything else untouched.
 
     A key the file already carries is skipped, which is what makes appending a second
-    skillset idempotent and what keeps hand edits. That skip is only safe when the same
-    repository wrote the file: another repository's skillset of the same name would
-    vanish without a word, so a collision against a foreign one is refused instead.
+    skillset idempotent and what keeps hand edits — a retitled skillset stays retitled.
+    That skip is only safe while the file still says what this repository says: a group
+    whose sources were changed would be kept while the header claimed a pin those sources
+    do not back, so such a table is refused instead (§4 of issue #1). A file written by
+    another repository is refused too, whether or not it has anything to append.
     """
     declared = _declared(existing, target=target)
-    additions = [body for key, body in blocks if key not in declared]
-    if not additions:
-        return existing
-    reused = [key for key, _ in blocks if key in declared]
-    owner = _owner(existing)
-    if reused and owner != found.label:
+    reused = [key for key, body in blocks if key in declared and _diverged(existing, key, body, target=target)]
+    if reused:
         kind, name = reused[0]
+        raise ConfigError(
+            f"{target} already declares {kind} {name!r} with different sources — "
+            "install with --namespace <name> to keep both, or --force to replace the file",
+        )
+    owner = _owner(existing)
+    kept = [key for key, _ in blocks if key in declared]
+    if kept and owner != found.label:
+        kind, name = kept[0]
         origin = f"was installed from {owner!r}, which" if owner else "does not name the repository it came from and"
         raise ConfigError(
             f"{target} {origin} already declares {kind} {name!r} — "
             "install with --namespace <name> to keep both, or --force to replace the file"
         )
+    additions = [body for key, body in blocks if key not in declared]
+    if not additions:
+        return existing
     lines = existing.splitlines()
     for body in additions:
         lines.append("")
@@ -407,12 +416,59 @@ def _owner(text: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _declared(text: str, *, target: Path) -> set[tuple[str, str]]:
-    """The ``(kind, name)`` identities an existing installed file already carries."""
+def _diverged(existing: str, key: tuple[str, str], body: list[str], *, target: Path) -> bool:
+    """Whether a group already in ``existing`` names different sources than the fresh render.
+
+    Only groups are compared, and only by pin-stripped locator and child list: a pin that
+    moved is what :func:`_repin` fixes, and a hand-retitled skillset is an edit to keep.
+    A group whose sources point somewhere else is the silent override §4 of issue #1
+    forbids — the file would keep a header pinning a commit those sources do not come from.
+    """
+    kind, name = key
+    if kind != "group":
+        return False
+    current = _table(existing, "groups", name, target=target)
+    rendered: dict[str, object] = _table("\n".join(body), "groups", name, target=target)
+    return _locators_of(current) != _locators_of(rendered) or _children_of(current) != _children_of(rendered)
+
+
+def _children_of(group: dict[str, object]) -> tuple[str, ...]:
+    """A group's ``groups`` list as a tuple, empty when it names no children."""
+    children = group.get("groups")
+    return tuple(str(child) for child in children) if isinstance(children, list) else ()
+
+
+def _table(text: str, section: str, name: str, *, target: Path) -> dict[str, object]:
+    """The ``[<section>."<name>"]`` table of an installed file, or an empty one."""
+    found = _parsed(text, target=target).get(section)
+    table = found.get(name) if isinstance(found, dict) else None
+    return table if isinstance(table, dict) else {}
+
+
+def _parsed(text: str, *, target: Path) -> dict[str, object]:
+    """An installed file parsed, with the one error a hand-broken file can raise."""
     try:
-        data = tomllib.loads(text)
+        return tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{target} is not valid TOML — pass --force to replace it: {exc}") from exc
+
+
+def _locators_of(group: dict[str, object]) -> set[str]:
+    """A group's source locators, ignoring the pin each one was written at."""
+    sources = group.get("sources")
+    entries = sources if isinstance(sources, list) else []
+    return {_without_pin(str(entry)) for entry in entries}
+
+
+def _without_pin(entry: str) -> str:
+    """``label/subdir@pin`` without the pin; a path containing ``@`` keeps it, no pin there."""
+    head, _, tail = entry.rpartition("@")
+    return head if tail and "/" not in tail else entry
+
+
+def _declared(text: str, *, target: Path) -> set[tuple[str, str]]:
+    """The ``(kind, name)`` identities an existing installed file already carries."""
+    data = _parsed(text, target=target)
     groups = data.get("groups")
     skillsets = data.get("skillsets")
     declared: set[tuple[str, str]] = set()
