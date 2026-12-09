@@ -49,6 +49,8 @@ CONFIG_FILES = (
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]+")
 _NAMESPACE = re.compile(r"^[A-Za-z0-9._-]+$")
 _LOCAL_URL = re.compile(r"^file://", re.IGNORECASE)
+#: A quoted string in a rendered file; source locators are the ones carrying `@` or `/`.
+_QUOTED = re.compile(r'"([^"\n]*)"')
 #: A rendered table: its ``(kind, name)`` identity plus the lines that declare it.
 Block = tuple[tuple[str, str], list[str]]
 
@@ -82,8 +84,8 @@ def install(
     force: bool = False,
     skillset: str | None = None,
     namespace: str | None = None,
-) -> tuple[Path, tuple[str, ...], bool]:
-    """Install the configuration of ``repo``; return the target, names and whether it changed.
+) -> tuple[Path, tuple[str, ...], bool, bool]:
+    """Install the configuration of ``repo``; return the target, names, change and re-pin.
 
     The target is the single file ``~/.config/skillsets/conf.d/<owner>-<repo>.toml``
     (or ``to``), and a marked file is APPEND-MERGED, never re-rendered wholesale: it
@@ -111,6 +113,9 @@ def install(
     ``<namespace>-<name>`` for skillsets — while the pinned locators keep naming the
     repository they really come from. A namespaced install is therefore a distinct set
     of tables, so it is added next to an unprefixed one instead of replacing it.
+
+    The fourth element says whether an existing same-repository file had its pins moved
+    to the checkout just read, so a moved checkout is visible instead of "unchanged".
     """
     if _LOCAL_URL.match(repo):
         # A ``file://`` URL clones like any other repository, but its identity then reads as
@@ -136,8 +141,12 @@ def _install_into(
     force: bool,
     skillset: str | None,
     namespace: str | None,
-) -> tuple[Path, tuple[str, ...], bool]:
-    """Write the selected skillsets of ``found``; the caller owns ``found``."""
+) -> tuple[Path, tuple[str, ...], bool, bool]:
+    """Write the selected skillsets of ``found``; the caller owns ``found``.
+
+    Returns the target, the written skillset names, whether the file changed and whether
+    an existing file kept its tables while its pin was replaced.
+    """
     checked = _namespace(namespace)
     selected = (found.config.select(skillset),) if skillset is not None else found.config.skillsets
     names = tuple(_skillset_name(item.name, checked) for item in selected)
@@ -148,17 +157,25 @@ def _install_into(
     if target.exists():
         existing = target.read_text(encoding="utf-8")
         if existing == text:
-            return target, names, False
+            return target, names, False, False
         if not existing.startswith(MARKER):
             if not force:
                 raise ConfigError(f"{target} exists and was not installed by skillsets-mcp — pass --force")
         elif not force:
-            text = _merged(existing, blocks, target=target, found=found)
-            if text == existing:
-                return target, names, False
+            kept = _merged(existing, blocks, target=target, found=found)
+            moved = False
+            if _owner(kept) == found.label:
+                # The tables of one repository stay, the pin they were installed at does
+                # not: re-installing after moving the checkout re-pins instead of
+                # reporting 'unchanged', which would leave a stale commit behind.
+                kept, moved = _repin(kept, text)
+            if kept == existing:
+                return target, names, False, False
+            target.write_text(kept, encoding="utf-8", newline="\n")
+            return target, names, True, moved
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8", newline="\n")
-    return target, names, True
+    return target, names, True, False
 
 
 def probe(repo: str, *, ref: str | None = None) -> Probe:
@@ -317,6 +334,53 @@ def _merged(existing: str, blocks: list[Block], *, target: Path, found: Probe) -
     while lines and not lines[-1].strip():
         lines.pop()
     return "\n".join(lines) + "\n"
+
+
+def _pins(text: str) -> tuple[tuple[str, str], ...]:
+    """The ``(locator, pin)`` pairs a rendered or installed file names, in file order."""
+    pairs = (quoted.rsplit("@", 1) for quoted in _QUOTED.findall(text) if "@" in quoted)
+    return tuple((locator, pin) for locator, pin in pairs if not _is_group_reference(locator))
+
+
+def _locators(text: str) -> tuple[str, ...]:
+    """Every quote in ``text`` that names a source location rather than a group or a name."""
+    return tuple(quoted for quoted in _QUOTED.findall(text) if not _is_group_reference(quoted))
+
+
+def _is_group_reference(value: str) -> bool:
+    """Whether a quoted value is a group, skillset or ref name rather than a source."""
+    return "@" not in value and "/" not in value
+
+
+def _repin(existing: str, fresh: str) -> tuple[str, bool]:
+    """``existing`` with every pin the fresh render names replaced, and nothing else touched.
+
+    Only called when both files came from the same repository, so a locator that appears
+    in both is the same source and the fresh pin is the one that applies. A locator that
+    only ``existing`` names — a table from an earlier --skillset run, a hand edit — keeps
+    its own pin, and so does everything that is not a pin. The second element says
+    whether any pin was actually replaced.
+    """
+    wanted: dict[str, str | None] = dict(_pins(fresh))
+    for quoted in _locators(fresh):
+        if "@" not in quoted:
+            wanted.setdefault(quoted, None)
+    text = existing
+    moved = False
+    for locator, old in _pins(existing):
+        if locator not in wanted:
+            continue
+        new = wanted[locator]
+        if new == old:
+            continue
+        before = json.dumps(f"{locator}@{old}")
+        text = text.replace(before, json.dumps(f"{locator}@{new}" if new else locator))
+        moved = True
+    header = next(line for line in fresh.splitlines() if line.startswith(MARKER))
+    lines = text.splitlines()
+    if lines and lines[0].startswith(MARKER):
+        lines[0] = header
+    return "\n".join(lines) + "\n", moved
 
 
 def _owner(text: str) -> str | None:

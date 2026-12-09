@@ -421,11 +421,11 @@ def test_probe_rejects_a_plain_directory(tmp_path: Path) -> None:
 def test_install_writes_pins_and_is_idempotent(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
-    written, names, changed = installer.install(str(root), to=target)
+    written, names, changed, _ = installer.install(str(root), to=target)
     assert (written, names, changed) == (target, ("alpha", "beta"), True)
     text = target.read_text(encoding="utf-8")
     assert f"acme/lib/skills/base@{installer.probe(str(root)).commit}" in text
-    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False)
+    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False, False)
 
 
 def test_install_round_trips(tmp_path: Path) -> None:
@@ -441,21 +441,21 @@ def test_install_writes_into_a_directory(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     directory = tmp_path / "conf.d"
     directory.mkdir()
-    written, _, _ = installer.install(str(root), to=directory)
+    written, _, _, _ = installer.install(str(root), to=directory)
     assert written == directory / "acme-lib.toml"
 
 
 def test_install_creates_a_directory_target(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "skillsets"
-    written, _, _ = installer.install(str(root), to=target)
+    written, _, _, _ = installer.install(str(root), to=target)
     assert written == target / "acme-lib.toml"
     assert written.is_file()
 
 
 def test_install_selects_one_skillset(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
-    _, names, _ = installer.install(str(root), to=tmp_path / "x.toml", skillset="beta")
+    _, names, _, _ = installer.install(str(root), to=tmp_path / "x.toml", skillset="beta")
     assert names == ("beta",)
 
 
@@ -464,7 +464,7 @@ def test_install_appends_a_second_skillset(tmp_path: Path) -> None:
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target, skillset="alpha")
     first = target.read_text(encoding="utf-8")
-    assert installer.install(str(root), to=target, skillset="beta") == (target, ("beta",), True)
+    assert installer.install(str(root), to=target, skillset="beta") == (target, ("beta",), True, False)
     text = target.read_text(encoding="utf-8")
     assert text.startswith(first)
     assert '[skillsets."alpha"]' in text
@@ -486,7 +486,7 @@ def test_install_keeps_hand_edits_and_declared_tables(tmp_path: Path) -> None:
     assert 'title = "Hand written"' in text
     assert text.count('[skillsets."beta"]') == 1
     assert '[skillsets."alpha"]' in text
-    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False)
+    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False, False)
 
 
 def test_install_refuses_a_same_named_skillset_from_another_repository(tmp_path: Path) -> None:
@@ -499,7 +499,7 @@ def test_install_refuses_a_same_named_skillset_from_another_repository(tmp_path:
         installer.install(str(tools), to=target)
     assert target.read_text(encoding="utf-8").count('[skillsets."all"]') == 1
     # A namespace is the documented way to keep both.
-    assert installer.install(str(tools), to=target, namespace="tools") == (target, ("tools-all",), True)
+    assert installer.install(str(tools), to=target, namespace="tools") == (target, ("tools-all",), True, False)
     assert {item.name for item in load_config([target]).skillsets} == {"all", "tools-all"}
 
 
@@ -508,15 +508,15 @@ def test_install_allows_the_same_repository_to_append_again(tmp_path: Path) -> N
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target)
-    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False)
-    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("alpha",), False)
+    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False, False)
+    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("alpha",), False, False)
 
 
 def test_install_force_rewrites_a_marked_file(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target)
-    _, names, changed = installer.install(str(root), to=target, skillset="beta", force=True)
+    _, names, changed, _ = installer.install(str(root), to=target, skillset="beta", force=True)
     text = target.read_text(encoding="utf-8")
     assert changed
     assert names == ("beta",)
@@ -538,7 +538,7 @@ def test_install_refuses_a_foreign_file(tmp_path: Path) -> None:
     target.write_text("# mine\n", encoding="utf-8", newline="\n")
     with pytest.raises(ConfigError, match="not installed by skillsets-mcp"):
         installer.install(str(root), to=target)
-    _, _, changed = installer.install(str(root), to=target, force=True)
+    _, _, changed, _ = installer.install(str(root), to=target, force=True)
     assert changed
 
 
@@ -546,15 +546,71 @@ def test_install_uses_the_default_target(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
     root = git_repo(tmp_path / "repo")
-    written, _, _ = installer.install(str(root))
+    written, _, _, _ = installer.install(str(root))
     assert written == tmp_path / ".config" / "skillsets" / "conf.d" / "acme-lib.toml"
+
+
+def test_install_repins_after_the_checkout_moved(tmp_path: Path) -> None:
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    installer.install(str(root), to=target, skillset="alpha")
+    first = installer.probe(str(root)).commit
+    before = target.read_text(encoding="utf-8")
+    (root / "skills" / "alpha" / "SKILL.md").write_text("---\nname: alpha\ndescription: Edited.\n---\n", encoding="utf-8", newline="\n")
+    repo = porcelain.Repo(str(root))
+    porcelain.add(repo, paths=["skills/alpha/SKILL.md"])
+    commit(repo)
+    second = installer.probe(str(root)).commit
+    assert first != second
+    result = installer.install(str(root), to=target, skillset="alpha")
+    assert result == (target, ("alpha",), True, True)
+    after = target.read_text(encoding="utf-8")
+    assert f"skills/base@{first}" in before
+    assert f"skills/base@{second}" in after
+    assert f"skills/base@{first}" not in after
+
+
+def test_install_repins_only_the_sources_the_selected_skillset_names(tmp_path: Path) -> None:
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    installer.install(str(root), to=target, skillset="alpha")
+    assert installer.install(str(root), to=target, skillset="beta") == (target, ("beta",), True, False)
+    (root / "skills" / "alpha" / "SKILL.md").write_text("---\nname: alpha\ndescription: Edited.\n---\n", encoding="utf-8", newline="\n")
+    repo = porcelain.Repo(str(root))
+    porcelain.add(repo, paths=["skills/alpha/SKILL.md"])
+    commit(repo)
+    second = installer.probe(str(root)).commit
+    before = target.read_text(encoding="utf-8")
+    edited = before.replace('title = "Beta Writer"', 'title = "Beta Writer, locally titled"')
+    target.write_text(edited, encoding="utf-8", newline="\n")
+    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("alpha",), True, True)
+    after = target.read_text(encoding="utf-8")
+    assert "Beta Writer, locally titled" in after
+    assert "gitlab.example/tools/skills" in after
+    assert f"skills/base@{second}" in after
+
+
+def test_repin_keeps_a_pin_the_fresh_render_does_not_name() -> None:
+    existing = f'{installer.MARKER} from acme/lib@aaa.\n\n[groups.x]\nsources = ["other/lib/skills@bbb"]\n'
+    fresh = f'{installer.MARKER} from acme/lib@ccc.\n\n[groups.y]\nsources = ["acme/lib/skills@ddd"]\n'
+    text, moved = installer._repin(existing, fresh)
+    assert not moved
+    assert installer._pins(text) == (("other/lib/skills", "bbb"),)
+    assert text.startswith(f"{installer.MARKER} from acme/lib@ccc.")
+
+
+def test_install_reports_an_unchanged_reinstall_as_unchanged(tmp_path: Path) -> None:
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    installer.install(str(root), to=target, skillset="alpha")
+    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("alpha",), False, False)
 
 
 def test_install_adds_a_namespaced_skillset_next_to_an_unprefixed_one(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target, skillset="alpha")
-    assert installer.install(str(root), to=target, skillset="alpha", namespace="acme") == (target, ("acme-alpha",), True)
+    assert installer.install(str(root), to=target, skillset="alpha", namespace="acme") == (target, ("acme-alpha",), True, False)
     text = target.read_text(encoding="utf-8")
     assert '[skillsets."alpha"]' in text
     assert '[skillsets."acme-alpha"]' in text
@@ -589,7 +645,7 @@ def test_install_appends_a_namespaced_repository_next_to_an_unprefixed_one(tmp_p
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target)
     other = git_repo(tmp_path / "second", remote="https://github.com/acme/second.git")
-    _, names, changed = installer.install(str(other), to=target, namespace="second")
+    _, names, changed, _ = installer.install(str(other), to=target, namespace="second")
     assert (names, changed) == (("second-alpha", "second-beta"), True)
     written = load_config([target])
     assert [item.name for item in written.skillsets] == ["alpha", "beta", "second-alpha", "second-beta"]
@@ -600,8 +656,8 @@ def test_install_repeats_the_same_repository_without_colliding(tmp_path: Path) -
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target, skillset="alpha")
-    assert installer.install(str(root), to=target, skillset="beta") == (target, ("beta",), True)
-    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False)
+    assert installer.install(str(root), to=target, skillset="beta") == (target, ("beta",), True, False)
+    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False, False)
     assert len(load_config([target]).skillsets) == 2
 
 

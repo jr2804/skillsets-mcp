@@ -313,10 +313,18 @@ sources inside the repository become pinned repository sources, and sources outs
 are refused. The commit is the default rather than the tag issue #1 proposed: a tag can
 be moved or re-pointed, so re-running `install` would silently change what the
 repository serves, while a commit id keeps the installed file stable. Files the tool
-did not write are never overwritten without `--force`, and
-an unchanged repository is not rewritten. `--skillset` installs a subset, and `--to`
+did not write are never overwritten without `--force`, and an unchanged repository is not
+rewritten: re-installing it reports `unchanged` and leaves the file byte-identical.
+`--skillset` installs a subset, and `--to`
 names the exact file to write (default `~/.config/skillsets/conf.d/<owner>-<repo>.toml`).
 Installing every declared skillset is the default, so there is no `--all` flag.
+
+Re-installing a repository whose checkout moved — new commits, a different branch, or a
+fresh clone — does not report `unchanged`: the pins of the tables that install reads are
+moved to the checkout it just found, and the run says so. Only those locators are
+touched, so tables from another `--skillset` run and any hand edit keep the pins they
+carry. That is what keeps `install` usable as the update command rather than requiring
+`--force`, which would throw the other tables away.
 
 `--namespace <name>` replaces the `<owner>-<repo>` prefix, which is what keeps two
 repositories publishing the same group and skillset names apart:

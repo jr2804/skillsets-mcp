@@ -390,7 +390,7 @@ def test_install_writes_and_hints(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     monkeypatch.setattr(
         commands.installer,
         "install",
-        lambda repo, **options: (tmp_path / "installed.toml", ("alpha", "beta"), True),
+        lambda repo, **options: (tmp_path / "installed.toml", ("alpha", "beta"), True, False),
     )
     run("install", "acme/lib")
     out = capsys.readouterr().out
@@ -398,10 +398,36 @@ def test_install_writes_and_hints(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     assert "serve with: skillsets-mcp serve --skillset alpha" in out
 
 
+def test_install_says_when_it_repinned(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    probe = fake_install_probe(tmp_path)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(
+        commands.installer,
+        "install",
+        lambda repo, **options: (tmp_path / "installed.toml", ("alpha",), True, True),
+    )
+    run("install", "acme/lib")
+    out = capsys.readouterr().out
+    assert "installed 1 skillset(s) from acme/lib" in out
+    assert "re-pinned" in out
+
+
+def test_install_stays_quiet_when_nothing_moved(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    probe = fake_install_probe(tmp_path)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(
+        commands.installer,
+        "install",
+        lambda repo, **options: (tmp_path / "installed.toml", ("alpha",), True, False),
+    )
+    run("install", "acme/lib")
+    assert "re-pinned" not in capsys.readouterr().out
+
+
 def test_install_with_one_skillset_has_no_selector(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     probe = fake_install_probe(tmp_path)
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
-    monkeypatch.setattr(commands.installer, "install", lambda repo, **options: (tmp_path / "x.toml", ("alpha",), False))
+    monkeypatch.setattr(commands.installer, "install", lambda repo, **options: (tmp_path / "x.toml", ("alpha",), False, False))
     run("install", "acme/lib")
     out = capsys.readouterr().out
     assert "unchanged 1 skillset(s)" in out
@@ -413,7 +439,7 @@ def test_install_hints_a_discovered_target_without_config(monkeypatch: pytest.Mo
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(fake_home))
     target = fake_home / ".config" / "skillsets" / "conf.d" / "acme-lib.toml"
     write(target, '[skillset]\nname = "alpha"\ntitle = "Alpha"\ndescription = "d"\ngroups = ["all"]\n')
-    monkeypatch.setattr(commands.installer, "install", lambda repo, **options: (target, ("alpha",), True))
+    monkeypatch.setattr(commands.installer, "install", lambda repo, **options: (target, ("alpha",), True, False))
     run("install", "acme/lib")
     assert "serve with: skillsets-mcp serve\n" in capsys.readouterr().out
 
@@ -421,7 +447,7 @@ def test_install_hints_a_discovered_target_without_config(monkeypatch: pytest.Mo
 def test_install_hints_sync_for_unresolved_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     probe = fake_install_probe(tmp_path)
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
-    monkeypatch.setattr(commands.installer, "install", lambda repo, **options: (tmp_path / "x.toml", ("alpha",), True))
+    monkeypatch.setattr(commands.installer, "install", lambda repo, **options: (tmp_path / "x.toml", ("alpha",), True, False))
     monkeypatch.setenv("SKILLSETS_CACHE", str(tmp_path / "cache"))
     run("install", "acme/lib")
     out = capsys.readouterr().out
@@ -434,7 +460,7 @@ def test_install_leaves_no_hint_when_sources_resolve(
 ) -> None:
     probe = fake_install_probe(tmp_path, skills_root=skills_root)
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
-    monkeypatch.setattr(commands.installer, "install", lambda repo, **options: (tmp_path / "x.toml", ("alpha",), True))
+    monkeypatch.setattr(commands.installer, "install", lambda repo, **options: (tmp_path / "x.toml", ("alpha",), True, False))
     run("install", "acme/lib")
     assert "sync sources" not in capsys.readouterr().out
 
@@ -489,9 +515,9 @@ def test_install_passes_the_namespace_through(monkeypatch: pytest.MonkeyPatch, t
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(tmp_path))
     seen: dict[str, object] = {}
 
-    def fake(repo: str, **options: object) -> tuple[Path, tuple[str, ...], bool]:
+    def fake(repo: str, **options: object) -> tuple[Path, tuple[str, ...], bool, bool]:
         seen.update(options)
-        return tmp_path / "x.toml", ("acme-alpha",), True
+        return tmp_path / "x.toml", ("acme-alpha",), True, False
 
     monkeypatch.setattr(commands.installer, "install", fake)
     run("install", "acme/lib", "--namespace", "acme")
@@ -503,9 +529,9 @@ def test_install_without_a_namespace_passes_none(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(tmp_path))
     seen: dict[str, object] = {}
 
-    def fake(repo: str, **options: object) -> tuple[Path, tuple[str, ...], bool]:
+    def fake(repo: str, **options: object) -> tuple[Path, tuple[str, ...], bool, bool]:
         seen.update(options)
-        return tmp_path / "x.toml", ("alpha",), True
+        return tmp_path / "x.toml", ("alpha",), True, False
 
     monkeypatch.setattr(commands.installer, "install", fake)
     run("install", "acme/lib")
@@ -516,7 +542,7 @@ def test_install_without_a_namespace_passes_none(monkeypatch: pytest.MonkeyPatch
 def test_install_reports_an_invalid_namespace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(tmp_path))
 
-    def broken(repo: str, **options: object) -> tuple[Path, tuple[str, ...], bool]:
+    def broken(repo: str, **options: object) -> tuple[Path, tuple[str, ...], bool, bool]:
         raise CatalogError("invalid namespace 'not a name' — use a non-empty name of letters, digits, '.', '_' or '-'")
 
     monkeypatch.setattr(commands.installer, "install", broken)
@@ -554,7 +580,7 @@ def test_install_releases_a_temporary_probe(monkeypatch: pytest.MonkeyPatch, tmp
     checkout.mkdir()
     probe = dataclasses.replace(fake_install_probe(tmp_path), temporary=checkout)
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
-    monkeypatch.setattr(commands.installer, "install", lambda repo, **options: (tmp_path / "x.toml", ("alpha",), True))
+    monkeypatch.setattr(commands.installer, "install", lambda repo, **options: (tmp_path / "x.toml", ("alpha",), True, False))
     run("install", "acme/lib")
     assert not checkout.exists()
 
@@ -576,7 +602,7 @@ def test_install_reports_a_probe_failure(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_install_reports_a_write_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(tmp_path))
 
-    def broken(repo: str, **options: object) -> tuple[Path, tuple[str, ...], bool]:
+    def broken(repo: str, **options: object) -> tuple[Path, tuple[str, ...], bool, bool]:
         raise ConfigError("no space")
 
     monkeypatch.setattr(commands.installer, "install", broken)

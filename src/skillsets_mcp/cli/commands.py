@@ -210,7 +210,7 @@ def install(
                     print(f"  {line}")
             return
         try:
-            target, names, changed = installer.install(
+            target, names, changed, repinned = installer.install(
                 repo,
                 to=to,
                 pin=pin,
@@ -223,6 +223,9 @@ def install(
             raise _fail(exc) from exc
         verb = "installed" if changed else "unchanged"
         print(f"{verb} {len(names)} skillset(s) from {found.label} to {target}")
+        if repinned:
+            print("  re-pinned every source of those tables to the checkout that was just read")
+            print("  (the other tables in the file, and any hand edit, kept their own pins)")
         for name in names:
             print(f"  {name}")
         for line in _next_steps(found, target, names=names, cache_root=cache_root):
