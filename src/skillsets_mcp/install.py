@@ -90,6 +90,10 @@ def install(
     keeps every ``[groups.*]`` and ``[skillsets.*]`` table it already declares, hand
     edits included, and only the tables the new selection adds are appended. Two
     ``install --skillset`` runs therefore accumulate instead of replacing each other.
+    A table the file already declares is skipped only when the file's marker names the
+    same repository: another repository's ``[skillsets.all]`` would otherwise vanish
+    silently, so that collision is a ``ConfigError`` naming both sides — install it
+    with ``--namespace`` to keep both, or pass ``--force`` to replace the file.
     ``force`` rewrites from scratch and is also what lets ``install`` replace a file
     it did not create.
 
