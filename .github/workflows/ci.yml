@@ -78,6 +78,13 @@ jobs:
 
         - "3.14"
         - "3.15-dev"
+        # The macOS arm64 pool is the scarce one, and `continue-on-error` means the
+        # 3.15-dev result never gates anything, so one macOS cell (the 3.14 floor)
+        # is enough. Two was halving the odds of not spending a queue slot on an
+        # interpreter whose failure cannot fail the run.
+        exclude:
+        - os: macos-latest
+          python-version: "3.15-dev"
 
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.python-version == '3.15-dev' }}

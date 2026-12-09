@@ -527,13 +527,15 @@ or `skillsets_mcp` imports and is published on its own;
 GitHub Actions runs on every push and PR:
 
 The test matrix runs with `fail-fast: false`, so a failure on one platform never
-cancels the other cells: every job reports its own result, and a `cancelled` cell
-means the runner was never acquired (a macOS arm64 capacity problem GitHub has been
-known to have) rather than "another cell failed first".
+cancels the other cells: every job reports its own result. That matters because macOS
+arm64 runners are the scarce pool and GitHub cancels a queued job after about fifteen
+minutes — with `fail-fast` on, the two kinds of `cancelled` were indistinguishable. The
+3.15-dev cell on macOS is excluded for the same reason: it is `continue-on-error`, so
+it can never fail the run, and the slot is better spent on a floor test that can.
 
 | Workflow | Triggers | Jobs |
 |----------|----------|------|
-| **CI** (`ci.yml`) | push, PR to main | quality (ruff, codespell) + test matrix (3.14, 3.15-dev on Linux/macOS/Windows, `fail-fast: false`) + docs build |
+| **CI** (`ci.yml`) | push, PR to main | quality (ruff, codespell) + test matrix (3.14 everywhere, 3.15-dev on Linux/Windows; `fail-fast: false`) + docs build |
 | **Docs** (`docs.yml`) | push to main (docs, README, `zensical.toml`) | builds the Zensical site and deploys it to <https://jr2804.github.io/skillsets-mcp/> |
 | **Release** (`release.yml`) | push to main | computes the next calendar version (`YYYY.MM.N`), tags the commit, builds the package, and publishes a GitHub release with the artifacts and notes written from the commit log by `openrouter/free` (OpenRouter) |
 
