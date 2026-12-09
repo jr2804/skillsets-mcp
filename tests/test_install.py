@@ -317,6 +317,27 @@ def test_probe_rejects_a_missing_pyproject_config(tmp_path: Path) -> None:
         installer.probe(str(root))
 
 
+def test_probe_rejects_a_pyproject_config_outside_the_repository(tmp_path: Path) -> None:
+    """A repository may not make the probe read a file it does not own."""
+    root = git_repo(tmp_path / "repo")
+    outside = tmp_path / "outside.toml"
+    outside.write_text(CONFIG, encoding="utf-8", newline="\n")
+    (root / "pyproject.toml").write_text('[tool.skillsets]\nconfigs = ["../outside.toml"]\n', encoding="utf-8", newline="\n")
+    with pytest.raises(ConfigError, match="outside the repository"):
+        installer.probe(str(root))
+
+
+@pytest.mark.parametrize("variant", ["mine.local.toml", ".mine.toml", ".mine.local.toml"])
+def test_probe_rejects_a_pyproject_config_naming_a_local_variant(tmp_path: Path, variant: str) -> None:
+    """The advertised file must not be an author's local override, in any spelling."""
+    root = git_repo(tmp_path / "repo")
+    (root / "skillsets").mkdir()
+    (root / "skillsets" / variant).write_text(CONFIG, encoding="utf-8", newline="\n")
+    (root / "pyproject.toml").write_text(f'[tool.skillsets]\nconfigs = ["skillsets/{variant}"]\n', encoding="utf-8", newline="\n")
+    with pytest.raises(ConfigError, match="machine-local"):
+        installer.probe(str(root))
+
+
 def test_probe_rejects_broken_toml(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     (root / "pyproject.toml").write_text("[tool.skillsets\n", encoding="utf-8", newline="\n")
@@ -372,6 +393,23 @@ def test_probe_skips_machine_local_dropins(tmp_path: Path) -> None:
     shared = directory / "conf.d" / "shared.toml"
     shared.write_text(CONFIG, encoding="utf-8", newline="\n")
     (directory / "conf.d" / "shared.local.toml").write_text(CONFIG, encoding="utf-8", newline="\n")
+    assert installer.probe(str(root)).config_files == (shared,)
+
+
+def test_probe_skips_the_hidden_local_spellings(tmp_path: Path) -> None:
+    """`config.toml` is outranked by `config.local.toml`, `.config.toml` and `.config.local.toml`.
+
+    All three are one machine's overrides; probing them beside the shared file would
+    report every group in it twice.
+    """
+    root = git_repo(tmp_path / "repo")
+    (root / "skillsets.toml").unlink()
+    directory = root / ".config" / "skillsets"
+    directory.mkdir(parents=True)
+    shared = directory / "config.toml"
+    shared.write_text(CONFIG, encoding="utf-8", newline="\n")
+    for name in ("config.local.toml", ".config.toml", ".config.local.toml"):
+        (directory / name).write_text(CONFIG, encoding="utf-8", newline="\n")
     assert installer.probe(str(root)).config_files == (shared,)
 
 

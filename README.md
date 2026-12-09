@@ -316,7 +316,14 @@ directory and home are not ours.
 
 The repository declares its layout the same way this project documents it: a
 `skillsets.toml`, a `skillsets/` directory, or a `.config/skillsets/` tree - or points at
-those from `[tool.skillsets] configs` in `pyproject.toml`.
+those from `[tool.skillsets] configs` in `pyproject.toml`. Every match of the winning
+pattern is read, and all of them merge into one pool, so a `skillsets/` directory is a
+catalogue of files rather than a list of independent documents: give each file's groups
+unique names and each skillset its own `[skillsets.<name>]` table. Group and skillset
+names are configuration identity, and one installer run installs one merged view.
+Machine-local variants (`name.local.toml`, `.name.toml`, `.name.local.toml`) and a
+`configs` entry that leaves the repository are refused, because neither belongs to what
+the repository publishes.
 
 The argument is a `owner/repo` shorthand or a full URL, and a local directory also works
 when it is a git checkout, so a repository can be installed before it is pushed. A

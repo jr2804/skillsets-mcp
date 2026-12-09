@@ -13,8 +13,10 @@ place `skillsets-mcp` looks:
 self-contained file with every source pinned, and writes it to the discovery
 directory — so a user never has to edit TOML by hand.
 
-Machine-local drop-ins (`*.local.toml`) are never probed: they are one machine's
-overrides, not part of what a repository publishes.
+Machine-local variants are never probed: `name.local.toml`, `.name.toml` and
+`.name.local.toml` are one machine's overrides, not part of what a repository publishes.
+The three spellings are the hierarchy's own, so `_is_local` is the only place that knows
+them.
 """
 
 from __future__ import annotations
@@ -469,8 +471,35 @@ def _config_and_dropins(root: Path) -> tuple[Path, ...]:
 
 
 def _glob(root: Path, pattern: str) -> tuple[Path, ...]:
-    """The pattern's matches, minus machine-local overrides — those are never installed."""
-    return tuple(path for path in sorted(root.glob(pattern)) if not path.name.endswith(".local.toml"))
+    """The pattern's matches, minus machine-local variants — those are never installed."""
+    return tuple(path for path in sorted(root.glob(pattern)) if not _is_local(path))
+
+
+def _is_local(path: Path) -> bool:
+    """Whether a file is one of the hierarchy's machine-local variants.
+
+    A shared `name.toml` is outranked by `name.local.toml`, `.name.toml` and
+    `.name.local.toml`. Those are one machine's edits: installing them would publish
+    somebody's overrides, and probing them next to the shared file would report the same
+    group twice.
+    """
+    return path.name.startswith(".") or path.name.endswith(".local.toml")
+
+
+def _contained(pyproject: Path, root: Path, files: tuple[Path, ...]) -> None:
+    """Refuse a `configs` entry that leaves the repository.
+
+    The probe reads what a repository advertises, so an entry like `../elsewhere.toml`
+    would make the tool read a file the checkout does not own. Sources are checked the
+    same way when they are rendered; this is the earlier, cheaper check.
+    """
+    base = root.resolve()
+    for path in files:
+        if not path.resolve().is_relative_to(base):
+            raise ConfigError(
+                f"{pyproject}: [tool.skillsets] names {path} outside the repository — "
+                "an installable configuration may only use paths inside it",
+            )
 
 
 def _pyproject_configs(root: Path) -> tuple[Path, ...]:
@@ -492,9 +521,16 @@ def _pyproject_configs(root: Path) -> tuple[Path, ...]:
     if not isinstance(configs, list) or not all(isinstance(entry, str) for entry in configs):
         raise ConfigError(f"{pyproject}: [tool.skillsets] needs a list of paths in 'configs'")
     files = tuple(root / entry for entry in configs)
+    _contained(pyproject, root, files)
     missing = [str(path) for path in files if not path.is_file()]
     if missing:
         raise ConfigError(f"{pyproject}: [tool.skillsets] names missing file(s): {', '.join(missing)}")
+    local = [str(path) for path in files if _is_local(path)]
+    if local:
+        raise ConfigError(
+            f"{pyproject}: [tool.skillsets] names machine-local file(s): {', '.join(local)}"
+            " — a published configuration must not point at one machine's overrides",
+        )
     return files
 
 
