@@ -22,6 +22,8 @@ from skillsets_mcp.sources import SkillSource
 from skillsets_mcp.sync import SyncResult
 
 WRITE = Callable[..., Path]
+#: What a git source that was never synced reports; `--list` shows the resolver's own words.
+UNSYNCED = "source 'https://github.com/acme/lib/skills' is not synced — run skillsets-mcp sync"
 
 
 class Recorder:
@@ -445,6 +447,38 @@ def test_install_hints_a_discovered_target_without_config(monkeypatch: pytest.Mo
     assert "serve with: skillsets-mcp serve\n" in capsys.readouterr().out
 
 
+def test_install_warns_about_a_skillset_sync_cannot_fix(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A duplicate skill name survives every `sync`, so the write must say so."""
+    text = """\
+[groups.one]
+sources = ["./skills/one"]
+
+[groups.two]
+sources = ["./skills/two"]
+
+[skillset]
+name = "all"
+title = "Broken"
+description = "Two groups provide the same skill."
+groups = ["one", "two"]
+"""
+    probe = fake_install_probe(tmp_path, config=text)
+    for name in ("one", "two"):
+        folder = probe.root / "skills" / name / "duplicate"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("---\nname: duplicate\ndescription: Same name.\n---\n", encoding="utf-8", newline="\n")
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(commands.installer, "install", lambda repo, **options: (tmp_path / "x.toml", ("all",), True, False))
+    monkeypatch.setenv("SKILLSETS_CACHE", str(tmp_path / "cache"))
+    run("install", "acme/lib")
+    captured = capsys.readouterr()
+    assert "warning:" in captured.err
+    assert "'all' was installed but does not resolve" in captured.err
+    assert "sync sources" not in captured.out, "a duplicate is not a missing sync"
+
+
 def test_install_hints_sync_for_unresolved_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     probe = fake_install_probe(tmp_path)
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
@@ -483,6 +517,7 @@ def test_install_list_json(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caps
             "groups": ["all"],
             "skills": None,
             "resolved": False,
+            "error": UNSYNCED,
         },
         {
             "name": "beta",
@@ -491,6 +526,7 @@ def test_install_list_json(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caps
             "groups": ["all"],
             "skills": None,
             "resolved": False,
+            "error": UNSYNCED,
         },
     ]
 
@@ -635,7 +671,7 @@ def run_fail(*tokens: str) -> None:
     assert info.value.code == 1
 
 
-def fake_install_probe(tmp_path: Path, *, skills_root: Path | None = None) -> installer.Probe:
+def fake_install_probe(tmp_path: Path, *, skills_root: Path | None = None, config: str | None = None) -> installer.Probe:
     root = tmp_path / "repo"
     root.mkdir(exist_ok=True)
     sources = "https://github.com/acme/lib/skills"
@@ -647,7 +683,9 @@ def fake_install_probe(tmp_path: Path, *, skills_root: Path | None = None) -> in
         sources = "skills"
     file = write(
         root / "skillsets.toml",
-        f"""
+        config
+        if config is not None
+        else f"""
 [groups.all]
 sources = ["{sources}"]
 

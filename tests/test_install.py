@@ -718,7 +718,7 @@ def test_installable_refuses_what_install_would(tmp_path: Path) -> None:
 def test_describe_counts_and_reports_unresolved(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
     lines = installer.describe(probe, cache_root=tmp_path / "cache")
-    assert lines[0].startswith("alpha — Alpha Writer (unresolved")
+    assert lines[0].startswith("alpha — Alpha Writer (1 group(s), source 'acme/lib/skills/base' is not synced")
     local = probe_of(tmp_path, CONFIG.replace('"acme/lib/skills/base"', '"skills"'))
     skill = local.root / "skills" / "alpha"
     skill.mkdir(parents=True, exist_ok=True)

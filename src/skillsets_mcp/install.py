@@ -223,9 +223,12 @@ def describe(found: Probe, *, cache_root: Path) -> list[str]:
     """One line per declared skillset, for ``install --list``.
 
     Reads the probe's checkout and then discards it, so a listed remote repository
-    leaves nothing behind.
+    leaves nothing behind. A skillset that does not resolve is listed with the reason
+    instead of being hidden, and the reason is the resolver's own message: a duplicate
+    skill name or an escaping source is not a missing ``sync``, and reporting it as one
+    would send the reader after the wrong problem.
     """
-    lines = []
+    lines: list[str] = []
     try:
         installable(found)
         with chdir(found.root):
@@ -233,8 +236,9 @@ def describe(found: Probe, *, cache_root: Path) -> list[str]:
                 groups = expand_groups(found.config.groups, item.groups or tuple(found.config.groups))
                 try:
                     count = f"{len(resolve_skillset(found.config, cache_root, item.name).skills)} skills"
-                except SkillsetsError:
-                    count = "unresolved — run sync"
+                except SkillsetsError as exc:
+                    lines.append(f"{item.name} — {item.title} ({len(groups)} group(s), {exc})")
+                    continue
                 lines.append(f"{item.name} — {item.title} ({count}, {len(groups)} group(s))")
     finally:
         _discard(found)

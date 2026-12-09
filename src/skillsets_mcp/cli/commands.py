@@ -20,6 +20,9 @@ from skillsets_mcp.errors import ConfigError, SkillsetsError
 from skillsets_mcp.server import build_server
 from skillsets_mcp.sync import sync_sources
 
+#: How every unsynced-source refusal ends; the one phrase ``sync`` can actually fix.
+_SYNC = "run skillsets-mcp sync"
+
 
 def serve(
     *,
@@ -233,6 +236,8 @@ def install(
             print("  (the other tables in the file, and any hand edit, kept their own pins)")
         for name in names:
             print(f"  {name}")
+        for problem in _broken(found, names, cache_root=cache_root):
+            print(f"warning: {problem}", file=sys.stderr)
         for line in _next_steps(found, target, names=names, cache_root=cache_root):
             print(line)
     finally:
@@ -255,7 +260,8 @@ def _listing(found: installer.Probe, *, cache_root: Path) -> dict[str, object]:
     installer.installable(found)
     for item in found.config.skillsets:
         groups = expand_groups(found.config.groups, item.groups or tuple(found.config.groups))
-        count = _skill_count(found, item.name, cache_root=cache_root)
+        error = _reason(found, item.name, cache_root=cache_root)
+        count = None if error is not None else _count(found, item.name, cache_root=cache_root)
         rows.append(
             {
                 "name": item.name,
@@ -263,7 +269,8 @@ def _listing(found: installer.Probe, *, cache_root: Path) -> dict[str, object]:
                 "description": item.description,
                 "groups": [group.name for group in groups],
                 "skills": count,
-                "resolved": count is not None,
+                "resolved": error is None,
+                "error": error,
             }
         )
     return {
@@ -274,12 +281,18 @@ def _listing(found: installer.Probe, *, cache_root: Path) -> dict[str, object]:
     }
 
 
-def _skill_count(found: installer.Probe, name: str, *, cache_root: Path) -> int | None:
-    """How many skills one skillset resolves to, or ``None`` while its sources are unsynced."""
+def _reason(found: installer.Probe, name: str, *, cache_root: Path) -> str | None:
+    """Why one skillset does not resolve, or ``None`` when it does."""
     try:
-        return len(resolve_skillset(found.config, cache_root, name).skills)
-    except SkillsetsError:
-        return None
+        resolve_skillset(found.config, cache_root, name)
+    except SkillsetsError as exc:
+        return str(exc)
+    return None
+
+
+def _count(found: installer.Probe, name: str, *, cache_root: Path) -> int:
+    """How many skills one resolvable skillset has."""
+    return len(resolve_skillset(found.config, cache_root, name).skills)
 
 
 def _next_steps(found: installer.Probe, target: Path, *, names: Sequence[str], cache_root: Path) -> list[str]:
@@ -296,8 +309,30 @@ def _next_steps(found: installer.Probe, target: Path, *, names: Sequence[str], c
 
 
 def _needs_sync(found: installer.Probe, names: Sequence[str], *, cache_root: Path) -> bool:
-    """Whether any installed skillset still has an unsynced git source."""
-    return any(_skill_count(found, name, cache_root=cache_root) is None for name in names)
+    """Whether any installed skillset is only waiting for ``sync``."""
+    return any(_unresolved_by_sync(found, name, cache_root=cache_root) for name in names)
+
+
+def _unresolved_by_sync(found: installer.Probe, name: str, *, cache_root: Path) -> bool:
+    """Whether ``sync`` is what one skillset needs, as opposed to a real defect."""
+    reason = _reason(found, name, cache_root=cache_root)
+    return reason is not None and _SYNC in reason
+
+
+def _broken(found: installer.Probe, names: Sequence[str], *, cache_root: Path) -> list[str]:
+    """The installed skillsets that cannot resolve and whose cause ``sync`` will not fix.
+
+    A written table that only waits for ``sync`` is expected: the checkout was never
+    read. A duplicate skill name or an escaping source is not, and ``serve`` will keep
+    failing no matter how often ``sync`` runs, so the write says so instead of leaving
+    the next command to report it.
+    """
+    lines: list[str] = []
+    for name in names:
+        reason = _reason(found, name, cache_root=cache_root)
+        if reason is not None and _SYNC not in reason:
+            lines.append(f"skillset {name!r} was installed but does not resolve: {reason}")
+    return lines
 
 
 def _discovered(target: Path) -> bool:
