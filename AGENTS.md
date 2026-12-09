@@ -131,7 +131,7 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    `config.py` is plain policy and imports neither.
 7. **The CLI surface is a contract.** Commands `serve`, `catalog`, `check`,
    `sync`, `install`, their option spellings, the discovery order above, `--skillset`,
-   `--to`/`--pin`/`--ref`/`--list`/`--force` for `install`, `--config`/
+   `--to`/`--pin`/`--ref`/`--list`/`--json`/`--force`/`--namespace` for `install`, `--config`/
    `SKILLSETS_CONFIG`, `--cache`/`SKILLSETS_CACHE`, and exit code 1 on any error stay
    stable unless the change is deliberate. Bare invocation prints help and exits 0
    (Cyclopts; `tests/test_cli.py` pins the exit codes).

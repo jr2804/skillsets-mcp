@@ -291,25 +291,45 @@ global configuration, so you do not have to write the TOML by hand:
 ```console
 $ uvx skillsets-mcp install jr2804/sdo-skills
 installed 3 skillset(s) from jr2804/sdo-skills to /home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml
-  - 3gpp — 3GPP Writer
-  - etsi — ETSI Writer
-  - itut — ITU-T Writer
+  3gpp
+  etsi
+  itut
 serve with: skillsets-mcp serve --skillset 3gpp
 ```
 
 The repository declares its layout the same way this project documents it: a
 `skillsets.toml`, a `skillsets/` directory, or a `.config/skillsets/` tree - or points at
-those from `[tool.skillsets] configs` in `pyproject.toml`. `--list` shows what would be
-installed without writing anything.
+those from `[tool.skillsets] configs` in `pyproject.toml`.
 
 The installed file is self-contained: every group is renamed `<owner>-<repo>-<group>`,
 git sources are pinned (commit by default; `--pin tag` or `--pin none` instead), local
 sources inside the repository become pinned repository sources, and sources outside it
 are refused. The commit is the default rather than the tag issue #1 proposed: a tag can
-be moved or re-pointed, so re-running `install` would silently change what the repository
-serves, while a commit id keeps the installed file stable. Files the tool did not write are never overwritten without `--force`, and
+be moved or re-pointed, so re-running `install` would silently change what the
+repository serves, while a commit id keeps the installed file stable. Files the tool
+did not write are never overwritten without `--force`, and
 an unchanged repository is not rewritten. `--skillset` installs a subset, and `--to`
 names the exact file to write (default `~/.config/skillsets/conf.d/<owner>-<repo>.toml`).
+Installing every declared skillset is the default, so there is no `--all` flag.
+
+`--namespace <name>` replaces the `<owner>-<repo>` prefix, which is what keeps two
+repositories publishing the same group and skillset names apart:
+
+```console
+uvx skillsets-mcp install jr2804/sdo-skills --namespace sdo
+installed 3 skillset(s) from jr2804/sdo-skills to /home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml
+  sdo-3gpp
+```
+
+Group and skillset names become `sdo-<group>` and `sdo-<skillset>`, while the pinned
+locators still name the repository they really come from. Because an installed file is
+append-merged rather than re-rendered, adding `--namespace` to an already installed
+repository leaves the unprefixed tables in place and adds a second, prefixed set beside
+them; `--force` is what rewrites the file from scratch. An empty namespace, or one
+outside letters, digits, `.`, `_` and `-`, is refused rather than sanitised.
+
+`--list` shows what would be installed without writing anything, and `--list --json`
+prints the same inventory as one JSON document; `--json` without `--list` is an error.
 
 ## Host configuration
 
@@ -344,7 +364,7 @@ tools carry the same content, one file at a time.
 | `catalog`                    | List a skillset's (`--skillset`) skills, in order |
 | `check`                      | Validate every group and every declared skillset |
 | `sync`                       | Fetch the git sources and write the lock file              |
-| `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--skillset`, `--to`, `--pin`, `--ref`, `--force`) |
+| `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--json`, `--skillset`, `--namespace`, `--to`, `--pin`, `--ref`, `--force`) |
 
 `check` is the gate to run before serving: it reports missing strict sources, skipped
 optional ones, invalid skills, duplicate names, groups that fail, overridden skillsets

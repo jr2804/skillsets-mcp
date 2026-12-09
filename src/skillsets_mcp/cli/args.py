@@ -21,7 +21,10 @@ SkillsetOption = Annotated[
 ]
 InstallTarget = Annotated[
     Path | None,
-    Parameter(name="--to", help="File or directory to write; defaults to ~/.config/skillsets/conf.d/<owner>-<repo>.toml."),
+    Parameter(
+        name="--to",
+        help="File or directory to write; defaults to the conf.d file under ~/.config/skillsets named after the repository.",
+    ),
 ]
 PinOption = Annotated[
     str,
@@ -29,6 +32,18 @@ PinOption = Annotated[
 ]
 RefOption = Annotated[str | None, Parameter(name="--ref", help="Branch or tag to install from.")]
 ListOption = Annotated[bool, Parameter(name="--list", help="Show the skillsets the repository declares, without installing.")]
+JsonOption = Annotated[bool, Parameter(name="--json", help="Print the --list result as one JSON document; only valid together with --list.")]
+NamespaceOption = Annotated[
+    str | None,
+    Parameter(
+        name="--namespace",
+        help=(
+            "Prefix the installed group and skillset names with this (letters, digits, '.', '_' and '-') instead of the "
+            "repository name. Installing again with a namespace adds a second, prefixed set of tables next to the "
+            "unprefixed one; --force rewrites the file from scratch."
+        ),
+    ),
+]
 ForceOption = Annotated[bool, Parameter(name="--force", help="Overwrite a file that install did not write.")]
 Transport = Annotated[str, Parameter(help="Transport to serve on: stdio or http.")]
 Host = Annotated[str, Parameter(help="Host to bind for the http transport.")]

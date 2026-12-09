@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import shutil
 import sys
+import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -12,8 +15,8 @@ from skillsets_mcp import install as installer
 from skillsets_mcp.cache import resolve_cache
 from skillsets_mcp.catalog import SourceReport, expand_groups, merge_reports, resolve_group, resolve_skillset
 from skillsets_mcp.cli import args
-from skillsets_mcp.config import Config, Skillset, config_paths, load_config
-from skillsets_mcp.errors import SkillsetsError
+from skillsets_mcp.config import HIERARCHY, Config, Skillset, config_paths, load_config
+from skillsets_mcp.errors import ConfigError, SkillsetsError
 from skillsets_mcp.server import build_server
 from skillsets_mcp.sync import sync_sources
 
@@ -180,35 +183,141 @@ def install(
     ref: args.RefOption = None,
     force: args.ForceOption = False,
     skillset: args.SkillsetOption = None,
+    namespace: args.NamespaceOption = None,
     list_: args.ListOption = False,
+    json_: args.JsonOption = False,
 ) -> None:
-    """Install the skillsets a repository declares into the discovery directory."""
+    """Install the skillsets a repository declares into the discovery directory.
+
+    Installing every skillset is the default, so there is no ``--all`` flag: pass
+    ``--skillset`` to install a subset instead.
+    """
+    if json_ and not list_:
+        raise _fail(ConfigError("--json only applies to --list — pass them together"))
     try:
         found = installer.probe(repo, ref=ref)
+        _reject_dropped_singular(found)
+        cache_root = resolve_cache(None)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
-    if list_:
-        print(f"{found.label} — {len(found.config.skillsets)} skillset(s) from {len(found.config_files)} file(s)")
-        for line in installer.describe(found, cache_root=resolve_cache(None)):
-            print(f"  {line}")
-        return
     try:
-        target, names, changed = installer.install(
-            repo,
-            to=to,
-            pin=pin,
-            ref=ref,
-            force=force,
-            skillset=skillset,
+        if list_:
+            if json_:
+                print(json.dumps(_listing(found, cache_root=cache_root), indent=2))
+            else:
+                print(f"{found.label} — {len(found.config.skillsets)} skillset(s) from {len(found.config_files)} file(s)")
+                for line in installer.describe(found, cache_root=cache_root):
+                    print(f"  {line}")
+            return
+        try:
+            target, names, changed = installer.install(
+                repo,
+                to=to,
+                pin=pin,
+                ref=ref,
+                force=force,
+                skillset=skillset,
+                namespace=namespace,
+            )
+        except SkillsetsError as exc:
+            raise _fail(exc) from exc
+        verb = "installed" if changed else "unchanged"
+        print(f"{verb} {len(names)} skillset(s) from {found.label} to {target}")
+        for name in names:
+            print(f"  {name}")
+        for line in _next_steps(found, target, names=names, cache_root=cache_root):
+            print(line)
+    finally:
+        _release(found)
+
+
+def _release(found: installer.Probe) -> None:
+    """Remove the temporary checkout a URL probe owns; a local probe owns nothing.
+
+    The CLI probes once for ``--list`` and for the next-step hints, while
+    ``install()`` probes again for its own write, so both sides clean up their own.
+    """
+    if found.temporary is not None:
+        shutil.rmtree(found.temporary, ignore_errors=True)
+
+
+def _listing(found: installer.Probe, *, cache_root: Path) -> dict[str, object]:
+    """The machine-readable form of ``install --list``."""
+    rows: list[dict[str, object]] = []
+    for item in found.config.skillsets:
+        groups = expand_groups(found.config.groups, item.groups or tuple(found.config.groups))
+        count = _skill_count(found, item.name, cache_root=cache_root)
+        rows.append(
+            {
+                "name": item.name,
+                "title": item.title,
+                "description": item.description,
+                "groups": [group.name for group in groups],
+                "skills": count,
+                "resolved": count is not None,
+            }
         )
-    except SkillsetsError as exc:
-        raise _fail(exc) from exc
-    verb = "installed" if changed else "unchanged"
-    print(f"{verb} {len(names)} skillset(s) from {found.label} to {target}")
-    for name in names:
-        print(f"  {name}")
+    return {
+        "repository": found.label,
+        "declared": len(found.config.skillsets),
+        "config_files": [str(path) for path in found.config_files],
+        "skillsets": rows,
+    }
+
+
+def _skill_count(found: installer.Probe, name: str, *, cache_root: Path) -> int | None:
+    """How many skills one skillset resolves to, or ``None`` while its sources are unsynced."""
+    try:
+        return len(resolve_skillset(found.config, cache_root, name).skills)
+    except SkillsetsError:
+        return None
+
+
+def _next_steps(found: installer.Probe, target: Path, *, names: Sequence[str], cache_root: Path) -> list[str]:
+    """The commands that make an installed file usable."""
     selector = f" --skillset {names[0]}" if len(names) > 1 else ""
-    print(f"serve with: skillsets-mcp serve{selector}")
+    outside = not _discovered(target)
+    lines: list[str] = []
+    if _needs_sync(found, names, cache_root=cache_root):
+        config = f" --config {target}" if outside else ""
+        lines.append(f"sync sources: skillsets-mcp sync{config}")
+    config = f" --config {target}" if outside else ""
+    lines.append(f"serve with: skillsets-mcp serve{selector}{config}")
+    return lines
+
+
+def _needs_sync(found: installer.Probe, names: Sequence[str], *, cache_root: Path) -> bool:
+    """Whether any installed skillset still has an unsynced git source."""
+    return any(_skill_count(found, name, cache_root=cache_root) is None for name in names)
+
+
+def _discovered(target: Path) -> bool:
+    """Whether ``target`` is one of the files the discovery hierarchy reads."""
+    resolved = target.resolve()
+    return any(path.resolve() == resolved for path in HIERARCHY.discover(cwd=Path.cwd(), home=Path.home()))
+
+
+def _reject_dropped_singular(found: installer.Probe) -> None:
+    """Refuse a singular ``[skillset]`` that another probed file shadows.
+
+    ``config.py`` keeps the closest singular table and records the others as
+    overridden, which is right for ``serve`` but wrong for ``install``: the installed
+    file would silently lose a skillset the repository meant to publish.
+    """
+    winners = {item.path for item in found.config.skillsets if _declares_singular(item.path)}
+    dropped = [path for path in found.config.files if path not in winners and _declares_singular(path)]
+    if not dropped:
+        return
+    declaring = [str(path) for path in found.config.files if path in winners or path in dropped]
+    raise ConfigError(
+        f"{' and '.join(declaring)} all declare a singular [skillset], so installing would silently drop all but one — "
+        f"give each skillset its own name under [skillsets.<name>]"
+    )
+
+
+def _declares_singular(path: Path) -> bool:
+    """Whether one configuration file carries the singular ``[skillset]`` table."""
+    return isinstance(tomllib.loads(path.read_text(encoding="utf-8")).get("skillset"), dict)
 
 
 def _report_skipped(reports: Sequence[SourceReport]) -> None:
