@@ -236,9 +236,10 @@ def install(
             print("  (the other tables in the file, and any hand edit, kept their own pins)")
         for name in names:
             print(f"  {name}")
-        for problem in _broken(found, names, cache_root=cache_root):
+        written = load_config([target])
+        for problem in _broken(written, names, cache_root=cache_root):
             print(f"warning: {problem}", file=sys.stderr)
-        for line in _next_steps(found, target, names=names, cache_root=cache_root):
+        for line in _next_steps(written, target, names=names, cache_root=cache_root):
             print(line)
     finally:
         _release(found)
@@ -260,8 +261,8 @@ def _listing(found: installer.Probe, *, cache_root: Path) -> dict[str, object]:
     installer.installable(found)
     for item in found.config.skillsets:
         groups = expand_groups(found.config.groups, item.groups or tuple(found.config.groups))
-        error = _reason(found, item.name, cache_root=cache_root)
-        count = None if error is not None else _count(found, item.name, cache_root=cache_root)
+        error = _reason(found.config, item.name, cache_root=cache_root)
+        count = None if error is not None else _count(found.config, item.name, cache_root=cache_root)
         rows.append(
             {
                 "name": item.name,
@@ -281,45 +282,49 @@ def _listing(found: installer.Probe, *, cache_root: Path) -> dict[str, object]:
     }
 
 
-def _reason(found: installer.Probe, name: str, *, cache_root: Path) -> str | None:
+def _reason(config: Config, name: str, *, cache_root: Path) -> str | None:
     """Why one skillset does not resolve, or ``None`` when it does."""
     try:
-        resolve_skillset(found.config, cache_root, name)
+        resolve_skillset(config, cache_root, name)
     except SkillsetsError as exc:
         return str(exc)
     return None
 
 
-def _count(found: installer.Probe, name: str, *, cache_root: Path) -> int:
+def _count(config: Config, name: str, *, cache_root: Path) -> int:
     """How many skills one resolvable skillset has."""
-    return len(resolve_skillset(found.config, cache_root, name).skills)
+    return len(resolve_skillset(config, cache_root, name).skills)
 
 
-def _next_steps(found: installer.Probe, target: Path, *, names: Sequence[str], cache_root: Path) -> list[str]:
-    """The commands that make an installed file usable."""
+def _next_steps(config: Config, target: Path, *, names: Sequence[str], cache_root: Path) -> list[str]:
+    """The commands that make an installed file usable.
+
+    ``config`` is the file that was just written, not the repository it came from: the
+    write pins every source to a commit, so the hints must describe the pinned sources.
+    """
     selector = f" --skillset {names[0]}" if len(names) > 1 else ""
     outside = not _discovered(target)
     lines: list[str] = []
-    if _needs_sync(found, names, cache_root=cache_root):
-        config = f" --config {target}" if outside else ""
-        lines.append(f"sync sources: skillsets-mcp sync{config}")
-    config = f" --config {target}" if outside else ""
-    lines.append(f"serve with: skillsets-mcp serve{selector}{config}")
+    if _needs_sync(config, names, cache_root=cache_root):
+        config_option = f" --config {target}" if outside else ""
+        lines.append(f"sync sources: skillsets-mcp sync{config_option}")
+    config_option = f" --config {target}" if outside else ""
+    lines.append(f"serve with: skillsets-mcp serve{selector}{config_option}")
     return lines
 
 
-def _needs_sync(found: installer.Probe, names: Sequence[str], *, cache_root: Path) -> bool:
+def _needs_sync(config: Config, names: Sequence[str], *, cache_root: Path) -> bool:
     """Whether any installed skillset is only waiting for ``sync``."""
-    return any(_unresolved_by_sync(found, name, cache_root=cache_root) for name in names)
+    return any(_unresolved_by_sync(config, name, cache_root=cache_root) for name in names)
 
 
-def _unresolved_by_sync(found: installer.Probe, name: str, *, cache_root: Path) -> bool:
+def _unresolved_by_sync(config: Config, name: str, *, cache_root: Path) -> bool:
     """Whether ``sync`` is what one skillset needs, as opposed to a real defect."""
-    reason = _reason(found, name, cache_root=cache_root)
+    reason = _reason(config, name, cache_root=cache_root)
     return reason is not None and _SYNC in reason
 
 
-def _broken(found: installer.Probe, names: Sequence[str], *, cache_root: Path) -> list[str]:
+def _broken(config: Config, names: Sequence[str], *, cache_root: Path) -> list[str]:
     """The installed skillsets that cannot resolve and whose cause ``sync`` will not fix.
 
     A written table that only waits for ``sync`` is expected: the checkout was never
@@ -329,7 +334,7 @@ def _broken(found: installer.Probe, names: Sequence[str], *, cache_root: Path) -
     """
     lines: list[str] = []
     for name in names:
-        reason = _reason(found, name, cache_root=cache_root)
+        reason = _reason(config, name, cache_root=cache_root)
         if reason is not None and _SYNC not in reason:
             lines.append(f"skillset {name!r} was installed but does not resolve: {reason}")
     return lines
