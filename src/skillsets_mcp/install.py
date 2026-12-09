@@ -35,6 +35,8 @@ from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError
 from skillsets_mcp.sources import GitSource, LocalSource, SkillSource, parse_source
 
 MARKER = "# Installed by skillsets-mcp"
+#: The repository label in a marker line, e.g. `acme/lib` from "from acme/lib@abc123.".
+_HEADER_OWNER = re.compile(r"^# Installed by skillsets-mcp from (.+?)(?:@| \(unpinned\))")
 PIN_COMMENT = "# Pinned to commits on purpose: a tag can be re-pointed, a commit cannot."
 CONFIG_FILES = (
     "pyproject.toml",
@@ -139,7 +141,7 @@ def _install_into(
             if not force:
                 raise ConfigError(f"{target} exists and was not installed by skillsets-mcp — pass --force")
         elif not force:
-            text = _merged(existing, blocks, target=target)
+            text = _merged(existing, blocks, target=target, found=found)
             if text == existing:
                 return target, names, False
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -275,12 +277,27 @@ def _join(header: list[str], blocks: list[Block]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _merged(existing: str, blocks: list[Block], *, target: Path) -> str:
-    """``existing`` plus only the tables it does not declare yet, everything else untouched."""
+def _merged(existing: str, blocks: list[Block], *, target: Path, found: Probe) -> str:
+    """``existing`` plus only the tables it does not declare yet, everything else untouched.
+
+    A key the file already carries is skipped, which is what makes appending a second
+    skillset idempotent and what keeps hand edits. That skip is only safe when the same
+    repository wrote the file: another repository's skillset of the same name would
+    vanish without a word, so a collision against a foreign one is refused instead.
+    """
     declared = _declared(existing, target=target)
     additions = [body for key, body in blocks if key not in declared]
     if not additions:
         return existing
+    reused = [key for key, _ in blocks if key in declared]
+    owner = _owner(existing)
+    if reused and owner != found.label:
+        kind, name = reused[0]
+        origin = f"was installed from {owner!r}, which" if owner else "does not name the repository it came from and"
+        raise ConfigError(
+            f"{target} {origin} already declares {kind} {name!r} — "
+            "install with --namespace <name> to keep both, or --force to replace the file"
+        )
     lines = existing.splitlines()
     for body in additions:
         lines.append("")
@@ -288,6 +305,13 @@ def _merged(existing: str, blocks: list[Block], *, target: Path) -> str:
     while lines and not lines[-1].strip():
         lines.pop()
     return "\n".join(lines) + "\n"
+
+
+def _owner(text: str) -> str | None:
+    """The repository label an installed file names in its first line, if any."""
+    first = text.splitlines()[0] if text else ""
+    match = _HEADER_OWNER.match(first)
+    return match.group(1) if match else None
 
 
 def _declared(text: str, *, target: Path) -> set[tuple[str, str]]:

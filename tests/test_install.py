@@ -32,6 +32,17 @@ groups = ["layered"]
 
 FOREIGN_REF = CONFIG.replace('"https://gitlab.example/tools/skills"', '{ path = "https://gitlab.example/tools/skills", ref = "v1" }')
 
+#: Two repositories with the same skillset name, the collision `install` has to refuse.
+SAME_NAME = '''\
+[groups.all]
+sources = ["acme/lib/skills"]
+
+[skillsets.all]
+title = "All"
+description = "Everything this repository offers."
+groups = ["all"]
+'''
+
 #: Every shape an installed file must survive: `install` writes TOML that
 #: `load_config` re-reads, whatever the sources looked like in the repository.
 ROUND_TRIP_CASES = {
@@ -468,6 +479,29 @@ def test_install_keeps_hand_edits_and_declared_tables(tmp_path: Path) -> None:
     assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False)
 
 
+def test_install_refuses_a_same_named_skillset_from_another_repository(tmp_path: Path) -> None:
+    """Two repositories publishing `[skillsets.all]` must not silently lose one."""
+    target = tmp_path / "installed.toml"
+    lib = git_repo(tmp_path / "lib", config=SAME_NAME)
+    tools = git_repo(tmp_path / "tools", config=SAME_NAME, remote="https://github.com/acme/tools.git")
+    installer.install(str(lib), to=target)
+    with pytest.raises(ConfigError, match="already declares skillset 'all'"):
+        installer.install(str(tools), to=target)
+    assert target.read_text(encoding="utf-8").count('[skillsets."all"]') == 1
+    # A namespace is the documented way to keep both.
+    assert installer.install(str(tools), to=target, namespace="tools") == (target, ("tools-all",), True)
+    assert {item.name for item in load_config([target]).skillsets} == {"all", "tools-all"}
+
+
+def test_install_allows_the_same_repository_to_append_again(tmp_path: Path) -> None:
+    """Re-running install for one repository stays idempotent; only a foreign owner is refused."""
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    installer.install(str(root), to=target)
+    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False)
+    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("alpha",), False)
+
+
 def test_install_force_rewrites_a_marked_file(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
@@ -515,6 +549,51 @@ def test_install_adds_a_namespaced_skillset_next_to_an_unprefixed_one(tmp_path: 
     assert '[skillsets."alpha"]' in text
     assert '[skillsets."acme-alpha"]' in text
     assert set(load_config([target]).groups) == {"acme-lib-base", "acme-base"}
+
+
+def test_install_refuses_a_colliding_skillset_from_another_repository(tmp_path: Path) -> None:
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    installer.install(str(root), to=target)
+    before = target.read_text(encoding="utf-8")
+    other = git_repo(tmp_path / "second", remote="https://github.com/acme/second.git")
+    with pytest.raises(ConfigError, match="already declares skillset 'alpha'") as exc_info:
+        installer.install(str(other), to=target)
+    assert target.read_text(encoding="utf-8") == before
+    assert "--namespace <name> to keep both, or --force to replace the file" in str(exc_info.value)
+
+
+def test_install_appends_a_namespaced_repository_next_to_an_unprefixed_one(tmp_path: Path) -> None:
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    installer.install(str(root), to=target)
+    other = git_repo(tmp_path / "second", remote="https://github.com/acme/second.git")
+    _, names, changed = installer.install(str(other), to=target, namespace="second")
+    assert (names, changed) == (("second-alpha", "second-beta"), True)
+    written = load_config([target])
+    assert [item.name for item in written.skillsets] == ["alpha", "beta", "second-alpha", "second-beta"]
+    assert set(written.groups) == {"acme-lib-base", "acme-lib-layered", "second-base", "second-layered"}
+
+
+def test_install_repeats_the_same_repository_without_colliding(tmp_path: Path) -> None:
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    installer.install(str(root), to=target, skillset="alpha")
+    assert installer.install(str(root), to=target, skillset="beta") == (target, ("beta",), True)
+    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False)
+    assert len(load_config([target]).skillsets) == 2
+
+
+def test_install_collides_with_a_headerless_marked_file(tmp_path: Path) -> None:
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    target.write_text(
+        f'{installer.MARKER}.\n\n[skillsets."alpha"]\ntitle = "Hand written"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(ConfigError, match="does not name the repository it came from and already declares skillset 'alpha'"):
+        installer.install(str(root), to=target)
 
 
 def test_install_discards_its_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -582,7 +661,7 @@ def git_repo_without_config(root: Path, *, remote: str = "https://github.com/acm
     return root
 
 
-def git_repo(root: Path, *, remote: str | None = "https://github.com/acme/lib.git") -> Path:
+def git_repo(root: Path, *, remote: str | None = "https://github.com/acme/lib.git", config: str = CONFIG) -> Path:
     """Turn 'root' into a git repository with one commit."""
     root.mkdir(parents=True, exist_ok=True)
     (root / "skills" / "alpha").mkdir(parents=True, exist_ok=True)
@@ -591,7 +670,7 @@ def git_repo(root: Path, *, remote: str | None = "https://github.com/acme/lib.gi
         encoding="utf-8",
         newline="\n",
     )
-    (root / "skillsets.toml").write_text(CONFIG, encoding="utf-8", newline="\n")
+    (root / "skillsets.toml").write_text(config, encoding="utf-8", newline="\n")
     repo = porcelain.init(str(root))
     porcelain.add(repo, paths=["skills/alpha/SKILL.md", "skillsets.toml"])
     commit(repo)
