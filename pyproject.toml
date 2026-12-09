@@ -3,7 +3,7 @@ name = "skillsets-mcp"
 dynamic = ["version"]
 description = "Serve named sets of agent skills (skillsets) over the Model Context Protocol."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.14"
 authors = [
     { name = "Jan.Reimes", email = "jan.reimes@head-acoustics.com" }
@@ -13,12 +13,25 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
+keywords = [
+    "agents",
+    "mcp",
+    "model-context-protocol",
+    "skills",
+]
 dependencies = [
     "config-hierarchy>=2026.12.5",
     "cyclopts>=5.0.0",
     "dulwich>=1.2.22",
     "fastmcp>=4.2.0",
 ]
+
+[project.urls]
+Homepage = "https://jr2804.github.io/skillsets-mcp/"
+Documentation = "https://jr2804.github.io/skillsets-mcp/"
+Repository = "https://github.com/jr2804/skillsets-mcp"
+Issues = "https://github.com/jr2804/skillsets-mcp/issues"
+Changelog = "https://github.com/jr2804/skillsets-mcp/releases"
 
 [dependency-groups]
 dev = [
