@@ -64,6 +64,11 @@ jobs:
     needs:
     - quality
     strategy:
+      # One real failure must not cancel the other seven cells: a cancelled cell
+      # reports "cancelled" instead of the platform-specific result, and macOS
+      # cancellations are already routine (arm64 capacity), so the two signals
+      # would be indistinguishable.
+      fail-fast: false
       matrix:
         os:
         - ubuntu-latest
