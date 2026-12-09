@@ -112,6 +112,14 @@ def install(
     repository they really come from. A namespaced install is therefore a distinct set
     of tables, so it is added next to an unprefixed one instead of replacing it.
     """
+    if _LOCAL_URL.match(repo):
+        # A ``file://`` URL clones like any other repository, but its identity then reads as
+        # owner ``file`` / ``tmp``/..., so every source inside it is rendered as an
+        # ``owner/repo`` locator for a repository that does not exist and the written file
+        # cannot be resolved. The directory form keeps those sources as local paths.
+        raise ConfigError(
+            f"install needs a repository, not the local path {repo!r} — pass the directory itself"
+        )
     found = probe(repo, ref=ref)
     try:
         return _install_into(found, to=to, pin=pin, ref=ref, force=force, skillset=skillset, namespace=namespace)

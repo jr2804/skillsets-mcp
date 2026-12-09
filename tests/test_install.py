@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -401,6 +402,15 @@ def test_clone_failure(tmp_path: Path) -> None:
         installer._clone(str(tmp_path / "missing"), "main")
 
 
+def test_install_rejects_a_file_url_of_a_directory(tmp_path: Path) -> None:
+    """A `file://` repository would render its whole catalogue as a bare `owner/repo` locator."""
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    with pytest.raises(ConfigError, match="not the local path"):
+        installer.install(root.as_uri(), to=target)
+    assert not target.exists()
+
+
 def test_probe_rejects_a_plain_directory(tmp_path: Path) -> None:
     root = tmp_path / "plain"
     root.mkdir()
@@ -608,17 +618,16 @@ def test_install_collides_with_a_headerless_marked_file(tmp_path: Path) -> None:
 
 
 def test_install_discards_its_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A URL probe owns a temporary checkout, and `install` removes it again."""
     root = git_repo(tmp_path / "repo")
     clones: list[Path] = []
-    original = installer._clone
 
-    def clone(url: str, ref: str | None) -> Path:
-        cloned = original(url, ref)
-        clones.append(cloned.parent)
-        return cloned
+    def clone(url: str, target: Path, ref: str | None = None) -> None:
+        clones.append(target.parent)
+        shutil.copytree(root, target)
 
-    monkeypatch.setattr(installer, "_clone", clone)
-    installer.install(root.as_uri(), to=tmp_path / "installed.toml")
+    monkeypatch.setattr(installer.git, "clone", clone)
+    installer.install("https://github.com/acme/lib.git", to=tmp_path / "installed.toml")
     assert clones
     assert not clones[0].exists()
 

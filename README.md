@@ -301,6 +301,12 @@ The repository declares its layout the same way this project documents it: a
 `skillsets.toml`, a `skillsets/` directory, or a `.config/skillsets/` tree - or points at
 those from `[tool.skillsets] configs` in `pyproject.toml`.
 
+The argument is a `owner/repo` shorthand or a full URL, and a local directory also works
+when it is a git checkout, so a repository can be installed before it is pushed. A
+`file://` URL is refused: its identity would read as `file`/`tmp`/..., so every source
+inside it would be pinned as a `owner/repo` locator for a repository that does not exist.
+Pass the directory instead, and its local sources stay local paths.
+
 The installed file is self-contained: every group is renamed `<owner>-<repo>-<group>`,
 git sources are pinned (commit by default; `--pin tag` or `--pin none` instead), local
 sources inside the repository become pinned repository sources, and sources outside it
