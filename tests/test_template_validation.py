@@ -41,6 +41,20 @@ def test_packaging_includes_the_package() -> None:
     assert wheel["packages"] == ["src/skillsets_mcp"]
 
 
+def test_sdist_ships_the_tracked_repository_only() -> None:
+    """Machine-local caches must never reach a published source distribution.
+
+    Hatchling's default sdist applies the root .gitignore but not the nested ones, so
+    `.cache/.gitignore` (`*`), `.rumdl_cache` and `.beads` shipped as ~130 entries. The
+    target is an allowlist, so what ships is a deliberate choice rather than whatever
+    happens to sit in the working tree.
+    """
+    targets = pyproject()["tool"]["hatch"]["build"]["targets"]
+
+    assert "sdist" in targets, "a default sdist ships ignored caches"
+    assert "/src/skillsets_mcp" in targets["sdist"]["include"]
+
+
 def pyproject() -> dict:
     return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 

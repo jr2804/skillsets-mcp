@@ -38,6 +38,42 @@ skillsets-mcp = "skillsets_mcp.cli.app:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/skillsets_mcp"]
 
+# Hatchling's default sdist walks everything under the project root that the root
+# .gitignore does not match, and it does not apply *nested* .gitignore files. The
+# tool caches here ignore themselves that way (`.cache/.gitignore` holds `*`), so a
+# default sdist shipped ~130 cache entries from .cache, .rumdl_cache and .beads.
+# An allowlist fails closed: a new top-level directory stays out until it is named
+# here on purpose, which is the opposite of a denylist that silently starts leaking.
+# Everything git tracks is listed except .beads, which is local issue-tracking state.
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src/skillsets_mcp",
+  "/tests",
+  "/docs",
+  "/examples",
+  "/scripts",
+  "/.agents",
+  "/.config",
+  "/.github",
+  "/AGENTS.md",
+  "/README.md",
+  "/LICENSE",
+  "/pyproject.toml",
+  "/ruff.toml",
+  "/ty.toml",
+  "/zensical.toml",
+  "/.gitattributes",
+  "/.gitignore",
+  "/.pre-commit-config.yaml",
+  "/.python-version",
+]
+# Nested caches and machine-local state inside the included trees.
+exclude = [
+  "**/__pycache__",
+  "**/*.pyc",
+  "/tests/test-cache",
+]
+
 [build-system]
 requires = ["hatchling", "uv-dynamic-versioning"]
 build-backend = "hatchling.build"
