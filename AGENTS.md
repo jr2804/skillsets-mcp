@@ -112,7 +112,9 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    fine), then its own sources. Inside one container the shallowest `SKILL.md` shadows
    deeper ones (npx `skills` semantics); a duplicate skill name across expanded groups
    is an error, never a silent override. `expand_groups`, `discover_skills` and
-   `merge_reports` must keep that order stable.
+   `merge_reports` must keep that order stable. A relative local source resolves
+   against the directory of the file that declared its group (`Group.base`), never
+   the working directory.
 4. **No validation of our own.** Parsing a skill belongs to FastMCP's `Skill` model
    ("Skill folder 'x' must match its SKILL.md name 'y'"); we wrap its error as
    `CatalogError` and add no second opinion. Only rules FastMCP has no opinion on

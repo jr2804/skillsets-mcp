@@ -247,7 +247,8 @@ Resolution is a small, predictable pipeline:
 3. Expand the selected groups: referenced groups first, then their own sources, each
    group once.
 4. Resolve every source:
-   - a local path is used as is;
+   - a local path is used as is, and a relative one is resolved from the directory of
+     the configuration file that declared the group;
    - a git source is read from the cache (never fetched here);
    - a source path with a `SKILL.md` is one skill;
    - a container is scanned up to three levels; a `SKILL.md` at a shallower level stops

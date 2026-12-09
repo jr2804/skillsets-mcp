@@ -78,7 +78,8 @@ def test_source_root_resolves_a_relative_path_against_the_declaring_file(tmp_pat
     relative = LocalSource(locator="../skills", path=Path("../skills"))
     found, reason = source_root(relative, tmp_path / "cache", base=declared.parent)
     assert reason is None
-    assert found is not None and found.resolve() == root
+    assert found is not None
+    assert found.resolve() == root
 
 
 def test_source_root_keeps_an_absolute_path_under_a_base(tmp_path: Path, make_skill: WRITE) -> None:
@@ -92,7 +93,8 @@ def test_source_root_without_a_base_stays_cwd_relative(tmp_path: Path, make_skil
     relative = LocalSource(locator="skills", path=Path("skills"))
     found, reason = source_root(relative, tmp_path / "cache")
     assert reason is None
-    assert found is not None and found.resolve() == tmp_path / "here" / "skills"
+    assert found is not None
+    assert found.resolve() == tmp_path / "here" / "skills"
 
 
 def test_source_root_reports_the_resolved_path_when_missing(tmp_path: Path) -> None:

@@ -40,8 +40,10 @@ Kept compact — agents hallucinate less when they know where definitions live.
   **container** scanned up to `MAX_DEPTH` (3) levels; a `SKILL.md` stops the descent,
   so the shallowest skill shadows deeper ones.
 - Sources may be local paths or git repositories (`owner/repo[@ref][/sub/dir]`, full
-  URLs, `git@` scp syntax). A skill name may be provided only once across the
-  selected groups; a duplicate is an error naming both sources.
+  URLs, `git@` scp syntax). A relative local path resolves against the directory of
+  the config file that declared the group, not the working directory. A skill name
+  may be provided only once across the selected groups; a duplicate is an error
+  naming both sources.
 - Inside a skill, files are addressed relative to the skill root
   (`references/procedures.md`, not `<skill-id>/references/…`).
 - `Skill.files` values are **bytes** on the client side; the server decodes them with
