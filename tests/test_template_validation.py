@@ -41,6 +41,11 @@ def test_packaging_includes_the_package() -> None:
     assert wheel["packages"] == ["src/skillsets_mcp"]
 
 
+def test_package_is_marked_as_typed() -> None:
+    """PEP 561: without `py.typed` a fully annotated package is still untyped for consumers."""
+    assert (ROOT / "src" / "skillsets_mcp" / "py.typed").is_file()
+
+
 def test_sdist_ships_the_tracked_repository_only() -> None:
     """Machine-local caches must never reach a published source distribution.
 
