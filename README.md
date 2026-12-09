@@ -331,13 +331,16 @@ repository leaves the unprefixed tables in place and adds a second, prefixed set
 them; `--force` is what rewrites the file from scratch. An empty namespace, or one
 outside letters, digits, `.`, `_` and `-`, is refused rather than sanitised.
 
-That merge never drops a table silently: when the target file came from a different
-repository and already declares the group or skillset being installed, `install` refuses
-and points at `--namespace` (keep both) or `--force` (replace the file) — for example
-`…/conf.d/acme-lib.toml was installed from 'acme/lib', which already declares skillset
-'all' — install with --namespace <name> to keep both, or --force to replace the file`.
-Two repositories that both declare a skillset named `all` therefore cannot share one
-target file without a namespace.
+That merge never drops a table silently. The marker line names the repository that wrote
+the file, so a table the file already carries is skipped only for that same repository;
+another repository's `[skillsets."all"]` is refused instead —
+`…/one.toml was installed from 'acme/lib', which already declares skillset 'all' —
+install with --namespace <name> to keep both, or --force to replace the file` — and a
+marked file whose header names no repository (one edited by hand, say) is refused the
+same way rather than guessed at. So installing one repository twice stays idempotent,
+`--namespace` appends a second, prefixed set beside the first, and `--force` rewrites
+the file as just the repository being installed. Two repositories that both declare a
+skillset named `all` therefore need `--namespace` to share one target file.
 
 `--list` shows what would be installed without writing anything, and `--list --json`
 prints the same inventory as one JSON document; `--json` without `--list` is an error.
