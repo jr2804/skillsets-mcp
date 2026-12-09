@@ -147,11 +147,12 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
 12. **A commit message can veto the release.** `[skip release]` anywhere in the last
     commit message makes `.github/workflows/release.yml` skip the tag and the GitHub
     release; use it for a commit that must not cut a version.
-13. **Python 3.14 is the floor.** `requires-python = ">=3.14"`; CI also tests 3.15-dev
-    on Linux and Windows, and on macOS only the 3.14 floor, because the macOS arm64
-    pool is scarce and `continue-on-error` makes the 3.15-dev result non-gating
-    anyway. Go through `uv`/`mise` (`.python-version` selects 3.14), not the system
-    interpreter.
+13. **Python 3.14 is the floor.** `requires-python = ">=3.14"`; CI tests 3.14 and
+    3.15-dev on Linux and Windows on every push. macOS is covered by a nightly
+    workflow (`macos.yml`), not the per-push gate: GitHub's arm64 pool regularly
+    never assigns a runner, and the resulting `cancelled` job with `steps: []` fails
+    the whole run for an infrastructure hiccup no commit caused. Go through
+    `uv`/`mise` (`.python-version` selects 3.14), not the system interpreter.
 14. **Keep CI actions on Node 24 majors.** `jdx/mise-action@v5`, `actions/checkout@v7`,
     `actions/setup-python@v7`, `actions/configure-pages@v6`,
     `actions/upload-pages-artifact@v5` — the template still pins the Node 20 era, so

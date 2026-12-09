@@ -64,28 +64,23 @@ jobs:
     needs:
     - quality
     strategy:
-      # One real failure must not cancel the other seven cells: a cancelled cell
-      # reports "cancelled" instead of the platform-specific result, and macOS
-      # cancellations are already routine (arm64 capacity), so the two signals
-      # would be indistinguishable.
+      # One real failure must not cancel the sibling cell: a cancelled job reports
+      # "cancelled" rather than the platform-specific result, which hides whether
+      # the platform itself is broken.
       fail-fast: false
       matrix:
         os:
         - ubuntu-latest
-        - macos-latest
         - windows-latest
         python-version:
 
         - "3.14"
         - "3.15-dev"
-        # The macOS arm64 pool is the scarce one, and `continue-on-error` means the
-        # 3.15-dev result never gates anything, so one macOS cell (the 3.14 floor)
-        # is enough. Two was halving the odds of not spending a queue slot on an
-        # interpreter whose failure cannot fail the run.
-        exclude:
-        - os: macos-latest
-          python-version: "3.15-dev"
 
+    # macOS is deliberately absent: the arm64 pool GitHub uses for `macos-latest`
+    # routinely fails to hand out a runner, and a starved job is cancelled with
+    # `steps: []`, failing the run and mailing the owner for an infrastructure
+    # hiccup no commit caused. It runs nightly instead — see macos.yml.
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.python-version == '3.15-dev' }}
 
