@@ -305,7 +305,9 @@ installed without writing anything.
 The installed file is self-contained: every group is renamed `<owner>-<repo>-<group>`,
 git sources are pinned (commit by default; `--pin tag` or `--pin none` instead), local
 sources inside the repository become pinned repository sources, and sources outside it
-are refused. Files the tool did not write are never overwritten without `--force`, and
+are refused. The commit is the default rather than the tag issue #1 proposed: a tag can
+be moved or re-pointed, so re-running `install` would silently change what the repository
+serves, while a commit id keeps the installed file stable. Files the tool did not write are never overwritten without `--force`, and
 an unchanged repository is not rewritten. `--skillset` installs a subset, and `--to`
 names the exact file to write (default `~/.config/skillsets/conf.d/<owner>-<repo>.toml`).
 
