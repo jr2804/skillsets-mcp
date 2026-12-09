@@ -557,6 +557,9 @@ def test_owner_reads_every_header_shape(tmp_path: Path) -> None:
         header = installer._header(probe, pinned, mode="tag" if pinned else "none")
         assert installer._owner("\n".join(header)) == "acme/lib", pinned
     assert installer._owner(f"{installer.MARKER}.\n") is None
+    # A local checkout without a remote is labelled by its directory name, which may
+    # contain spaces — the label must run to the pin, not stop at the first blank.
+    assert installer._owner(f"{installer.MARKER} from my repo@abc123.\n") == "my repo"
 
 
 def test_install_refuses_a_colliding_skillset_from_another_repository(tmp_path: Path) -> None:
