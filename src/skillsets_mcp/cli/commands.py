@@ -202,11 +202,16 @@ def install(
         raise _fail(exc) from exc
     try:
         if list_:
-            if json_:
-                print(json.dumps(_listing(found, cache_root=cache_root), indent=2))
+            try:
+                payload = _listing(found, cache_root=cache_root) if json_ else None
+                listed = None if payload is not None else installer.describe(found, cache_root=cache_root)
+            except SkillsetsError as exc:
+                raise _fail(exc) from exc
+            if payload is not None:
+                print(json.dumps(payload, indent=2))
             else:
                 print(f"{found.label} — {len(found.config.skillsets)} skillset(s) from {len(found.config_files)} file(s)")
-                for line in installer.describe(found, cache_root=cache_root):
+                for line in listed or ():
                     print(f"  {line}")
             return
         try:
@@ -247,6 +252,7 @@ def _release(found: installer.Probe) -> None:
 def _listing(found: installer.Probe, *, cache_root: Path) -> dict[str, object]:
     """The machine-readable form of ``install --list``."""
     rows: list[dict[str, object]] = []
+    installer.installable(found)
     for item in found.config.skillsets:
         groups = expand_groups(found.config.groups, item.groups or tuple(found.config.groups))
         count = _skill_count(found, item.name, cache_root=cache_root)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import runpy
+import shutil
 import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -511,6 +512,25 @@ def test_install_json_needs_list(monkeypatch: pytest.MonkeyPatch, capsys: pytest
     assert "--json only applies to --list" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("flags", [("--list",), ("--list", "--json")])
+def test_install_list_reports_an_uninstallable_repository_as_an_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, ...]
+) -> None:
+    """Listing must fail the way `install` does, not advertise a repository it would refuse."""
+    probe = fake_install_probe(tmp_path)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+
+    def refuse(*args: object, **kwargs: object) -> list[str]:
+        raise ConfigError("source '../outside' is outside the repository")
+
+    monkeypatch.setattr(commands.installer, "describe", refuse)
+    monkeypatch.setattr(commands.installer, "installable", lambda found: refuse())
+    run_fail("install", *flags, "acme/lib")
+    captured = capsys.readouterr()
+    assert "outside the repository" in captured.err
+    assert "skillset(s) from" not in captured.out, "no header before the refusal"
+
+
 def test_install_passes_the_namespace_through(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(tmp_path))
     seen: dict[str, object] = {}
@@ -618,7 +638,13 @@ def run_fail(*tokens: str) -> None:
 def fake_install_probe(tmp_path: Path, *, skills_root: Path | None = None) -> installer.Probe:
     root = tmp_path / "repo"
     root.mkdir(exist_ok=True)
-    sources = skills_root.as_posix() if skills_root is not None else "https://github.com/acme/lib/skills"
+    sources = "https://github.com/acme/lib/skills"
+    if skills_root is not None:
+        # A real repository keeps its sources inside the checkout; copying keeps the
+        # probe installable, which `--list` now verifies. The fixture's source root can be
+        # `tmp_path` itself, where the probe's own `repo/` lives, so skip it.
+        shutil.copytree(skills_root, root / "skills", dirs_exist_ok=True, ignore=shutil.ignore_patterns("repo"))
+        sources = "skills"
     file = write(
         root / "skillsets.toml",
         f"""

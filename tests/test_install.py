@@ -705,6 +705,16 @@ def test_probe_discards_a_clone_it_cannot_load(tmp_path: Path, monkeypatch: pyte
     assert not clones[0].exists()
 
 
+def test_installable_refuses_what_install_would(tmp_path: Path) -> None:
+    """`--list` must not advertise a repository `install` would reject."""
+    text = CONFIG.replace('"acme/lib/skills/base"', '"../outside"')
+    probe = probe_of(tmp_path, text)
+    with pytest.raises(ConfigError, match="outside the repository"):
+        installer.installable(probe)
+    with pytest.raises(ConfigError, match="outside the repository"):
+        installer.describe(probe, cache_root=tmp_path / "cache")
+
+
 def test_describe_counts_and_reports_unresolved(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
     lines = installer.describe(probe, cache_root=tmp_path / "cache")

@@ -209,6 +209,16 @@ def probe(repo: str, *, ref: str | None = None) -> Probe:
         raise
 
 
+def installable(found: Probe) -> None:
+    """Raise when ``install`` would refuse the repository, without writing anything.
+
+    Listing a repository that ``install`` rejects — an escaping local source, a
+    ``file://`` URL — would report it as usable, so both ``install --list`` forms
+    render the tables first and fail here instead.
+    """
+    _blocks(found, found.config.skillsets, pinned=None)
+
+
 def describe(found: Probe, *, cache_root: Path) -> list[str]:
     """One line per declared skillset, for ``install --list``.
 
@@ -217,6 +227,7 @@ def describe(found: Probe, *, cache_root: Path) -> list[str]:
     """
     lines = []
     try:
+        installable(found)
         with chdir(found.root):
             for item in found.config.skillsets:
                 groups = expand_groups(found.config.groups, item.groups or tuple(found.config.groups))
