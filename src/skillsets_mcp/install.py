@@ -22,10 +22,13 @@ them.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import stat
 import tempfile
 import tomllib
+from collections.abc import Callable
 from contextlib import chdir
 from dataclasses import dataclass
 from pathlib import Path
@@ -207,7 +210,7 @@ def probe(repo: str, *, ref: str | None = None) -> Probe:
         owner, name = _identity(source.url, clone)
         return _load(clone, owner, name, source.url, git.head(clone), temporary=clone.parent)
     except Exception:
-        shutil.rmtree(clone.parent, ignore_errors=True)
+        _remove(clone.parent)
         raise
 
 
@@ -729,7 +732,17 @@ def _same_repo(left: str, right: str) -> bool:
 def _discard(found: Probe) -> None:
     """Remove the temporary checkout behind ``found``, when it has one."""
     if found.temporary is not None:
-        shutil.rmtree(found.temporary, ignore_errors=True)
+        _remove(found.temporary)
+
+
+def _remove(path: Path) -> None:
+    """Delete a checkout, clearing the read-only bit git pack files carry on Windows."""
+
+    def retry(function: Callable[..., object], target: str, _: object) -> None:
+        os.chmod(target, stat.S_IWRITE)
+        function(target)
+
+    shutil.rmtree(path, onexc=retry, ignore_errors=True)
 
 
 def _clone(url: str, ref: str | None) -> Path:
@@ -738,6 +751,6 @@ def _clone(url: str, ref: str | None) -> Path:
     try:
         git.clone(url, root, ref=ref)
     except git.GitError as exc:
-        shutil.rmtree(temporary, ignore_errors=True)
+        _remove(temporary)
         raise ConfigError(f"cannot clone {url}: {exc}") from exc
     return root

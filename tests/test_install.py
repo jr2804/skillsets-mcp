@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -799,6 +800,36 @@ def test_probe_discards_a_clone_it_cannot_load(tmp_path: Path, monkeypatch: pyte
         installer.probe(root.as_uri())
     assert clones
     assert not clones[0].exists()
+
+
+def test_remove_retries_a_read_only_pack_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git pack files are read-only, so Windows refuses to delete them until the bit is cleared."""
+    doomed = tmp_path / "checkout" / ".git" / "pack.idx"
+    doomed.parent.mkdir(parents=True)
+    doomed.write_text("pack", encoding="utf-8", newline="\n")
+    chmodded: list[str] = []
+    handlers: list[object] = []
+
+    def capture(path: Path, **kwargs: object) -> None:
+        handlers.append(kwargs["onexc"])
+
+    def chmod(target: str, mode: int) -> None:
+        chmodded.append(target)
+
+    monkeypatch.setattr(installer.shutil, "rmtree", capture)
+    monkeypatch.setattr(installer.os, "chmod", chmod)
+    installer._remove(tmp_path / "checkout")
+    assert len(handlers) == 1
+    handler = handlers[0]
+    assert callable(handler)
+    handler(os.remove, str(doomed), None)
+    assert chmodded == [str(doomed)]
+    assert not doomed.exists()
+
+
+def test_remove_leaves_a_missing_checkout_alone(tmp_path: Path) -> None:
+    """Cleanup runs twice on the error path; a second call must not raise."""
+    installer._remove(tmp_path / "never-created")
 
 
 def test_installable_refuses_what_install_would(tmp_path: Path) -> None:

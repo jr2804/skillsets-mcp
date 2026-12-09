@@ -21,24 +21,29 @@ def clone(url: str, target: Path, *, ref: str | None = None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         if ref is not None and is_sha(ref):
-            porcelain.clone(url, target, errstream=io.BytesIO())
+            _close(porcelain.clone(url, target, errstream=io.BytesIO()))
             porcelain.reset(target, "hard", ref)
         elif ref is None:
-            porcelain.clone(url, target, depth=1, errstream=io.BytesIO())
+            _close(porcelain.clone(url, target, depth=1, errstream=io.BytesIO()))
         else:
-            porcelain.clone(url, target, depth=1, branch=ref, errstream=io.BytesIO())
+            _close(porcelain.clone(url, target, depth=1, branch=ref, errstream=io.BytesIO()))
     except Exception as exc:
         raise GitError(_message(exc)) from exc
+
+
+def _close(repo: Repo) -> None:
+    """Close a clone's handle: Windows keeps every pack file locked until it is closed."""
+    repo.close()
 
 
 def update(target: Path, *, ref: str | None = None) -> str:
     """Fetch origin into 'target' and check out 'ref' (default: origin HEAD)."""
     try:
-        repo = Repo(str(target))
-        depth = None if ref is not None and is_sha(ref) else 1
-        porcelain.fetch(repo, "origin", depth=depth, quiet=True)
-        porcelain.reset(repo, "hard", _treeish(repo, ref))
-        return repo.head().decode()
+        with Repo(str(target)) as repo:
+            depth = None if ref is not None and is_sha(ref) else 1
+            porcelain.fetch(repo, "origin", depth=depth, quiet=True)
+            porcelain.reset(repo, "hard", _treeish(repo, ref))
+            return repo.head().decode()
     except Exception as exc:
         raise GitError(_message(exc)) from exc
 
@@ -46,11 +51,11 @@ def update(target: Path, *, ref: str | None = None) -> str:
 def origin(target: Path) -> str | None:
     """The URL of the 'origin' remote, when there is one."""
     try:
-        config = Repo(str(target)).get_config()
-        try:
-            value = config.get((b"remote", b"origin"), b"url")
-        except KeyError:
-            return None
+        with Repo(str(target)) as repo:
+            try:
+                value = repo.get_config().get((b"remote", b"origin"), b"url")
+            except KeyError:
+                return None
     except Exception as exc:
         raise GitError(_message(exc)) from exc
     return value.decode() if value else None
@@ -59,11 +64,11 @@ def origin(target: Path) -> str | None:
 def tag_at_head(target: Path) -> str | None:
     """The tag pointing exactly at HEAD, when there is one."""
     try:
-        repo = Repo(str(target))
-        wanted = repo.head()
-        for name in repo.refs:
-            if name.startswith(b"refs/tags/") and repo.get_peeled(name) == wanted:
-                return name.removeprefix(b"refs/tags/").decode()
+        with Repo(str(target)) as repo:
+            wanted = repo.head()
+            for name in repo.refs:
+                if name.startswith(b"refs/tags/") and repo.get_peeled(name) == wanted:
+                    return name.removeprefix(b"refs/tags/").decode()
     except Exception as exc:
         raise GitError(_message(exc)) from exc
     return None
@@ -72,7 +77,8 @@ def tag_at_head(target: Path) -> str | None:
 def head(target: Path) -> str:
     """The commit 'target' currently points at."""
     try:
-        return Repo(str(target)).head().decode()
+        with Repo(str(target)) as repo:
+            return repo.head().decode()
     except Exception as exc:
         raise GitError(_message(exc)) from exc
 
