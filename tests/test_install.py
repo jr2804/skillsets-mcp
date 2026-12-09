@@ -551,6 +551,14 @@ def test_install_adds_a_namespaced_skillset_next_to_an_unprefixed_one(tmp_path: 
     assert set(load_config([target]).groups) == {"acme-lib-base", "acme-base"}
 
 
+def test_owner_reads_every_header_shape(tmp_path: Path) -> None:
+    probe = probe_of(tmp_path)
+    for pinned in ("abc123", "v1", None):
+        header = installer._header(probe, pinned, mode="tag" if pinned else "none")
+        assert installer._owner("\n".join(header)) == "acme/lib", pinned
+    assert installer._owner(f"{installer.MARKER}.\n") is None
+
+
 def test_install_refuses_a_colliding_skillset_from_another_repository(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
