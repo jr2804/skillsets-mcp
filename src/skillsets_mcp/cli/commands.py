@@ -239,7 +239,7 @@ def install(
         written = load_config([target])
         for problem in _broken(written, names, cache_root=cache_root):
             print(f"warning: {problem}", file=sys.stderr)
-        for line in _next_steps(written, target, names=names, cache_root=cache_root):
+        for line in _next_steps(written, target, names=names, label=found.label, cache_root=cache_root):
             print(line)
     finally:
         _release(found)
@@ -296,7 +296,7 @@ def _count(config: Config, name: str, *, cache_root: Path) -> int:
     return len(resolve_skillset(config, cache_root, name).skills)
 
 
-def _next_steps(config: Config, target: Path, *, names: Sequence[str], cache_root: Path) -> list[str]:
+def _next_steps(config: Config, target: Path, *, names: Sequence[str], label: str, cache_root: Path) -> list[str]:
     """The commands that make an installed file usable.
 
     ``config`` is the file that was just written, not the repository it came from: the
@@ -310,7 +310,25 @@ def _next_steps(config: Config, target: Path, *, names: Sequence[str], cache_roo
         lines.append(f"sync sources: skillsets-mcp sync{config_option}")
     config_option = f" --config {target}" if outside else ""
     lines.append(f"serve with: skillsets-mcp serve{selector}{config_option}")
+    lines.append(f"paste into your MCP client: {_servers(target, names=names, label=label)}")
     return lines
+
+
+def _servers(target: Path, *, names: Sequence[str], label: str) -> str:
+    """The ``mcpServers`` fragment a host needs, one entry per installed skillset.
+
+    ``--config`` is always spelled out here, unlike the shell hint: the fragment is
+    pasted into a client whose working directory and home are unknown to us.
+    """
+    slug = label.replace("/", "-")
+    servers = {}
+    for name in names:
+        serve = ["uvx", "skillsets-mcp", "serve"]
+        if len(names) > 1:
+            serve += ["--skillset", name]
+        serve += ["--config", str(target)]
+        servers[f"{slug}-{name}"] = {"command": serve[0], "args": serve[1:]}
+    return json.dumps({"mcpServers": servers}, indent=2)
 
 
 def _needs_sync(config: Config, names: Sequence[str], *, cache_root: Path) -> bool:

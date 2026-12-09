@@ -294,8 +294,25 @@ installed 3 skillset(s) from jr2804/sdo-skills to /home/me/.config/skillsets/con
   3gpp
   etsi
   itut
+sync sources: skillsets-mcp sync
 serve with: skillsets-mcp serve --skillset 3gpp
+paste into your MCP client: {
+  "mcpServers": {
+    "jr2804-sdo-skills-3gpp": {
+      "command": "uvx",
+      "args": ["skillsets-mcp", "serve", "--skillset", "3gpp", "--config", "/home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml"]
+    }
+  }
+}
 ```
+
+The fragment carries one entry per installed skillset (`…-etsi`, `…-itut`), so the
+output above is abridged; with a single declared skillset the `--skillset` argument is
+omitted, because there is nothing to choose. `sync sources:` appears because the freshly
+written file pins git sources that have not been fetched yet — it is a hint, not an
+error. Both hints describe the file that was written rather than the checkout it came
+from, and the fragment always spells out `--config`, because the client's working
+directory and home are not ours.
 
 The repository declares its layout the same way this project documents it: a
 `skillsets.toml`, a `skillsets/` directory, or a `.config/skillsets/` tree - or points at
@@ -337,6 +354,12 @@ installed 3 skillset(s) from jr2804/sdo-skills to /home/me/.config/skillsets/con
   sdo-itut
 serve with: skillsets-mcp serve --skillset sdo-3gpp
 ```
+
+A namespaced install emits `sync sources: skillsets-mcp sync` above the `serve` hint
+whenever the pinned sources have not been fetched yet. The fragment keys stay
+`<owner>-<repo>-<skillset>` even then, so a namespaced table reads
+`jr2804-sdo-skills-sdo-3gpp`: the key names the file and the table, which is what a host
+needs to tell two installed repositories apart.
 
 Group and skillset names become `sdo-<group>` and `sdo-<skillset>`, while the pinned
 locators still name the repository they really come from. Because an installed file is

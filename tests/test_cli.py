@@ -410,7 +410,10 @@ def test_install_writes_a_file_the_next_command_can_read(
 def test_install_hints_a_discovered_target_without_config(
     monkeypatch: pytest.MonkeyPatch, fake_home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A file in the discovery directory needs no `--config`, so the hint omits it."""
+    """A file in the discovery directory needs no `--config` in the shell hint.
+
+    The paste-ready fragment always names it: the client's environment is unknown.
+    """
     monkeypatch.setenv("HOME", str(fake_home))
     probe = fake_install_probe(fake_home)
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
@@ -418,7 +421,8 @@ def test_install_hints_a_discovered_target_without_config(
     run("install", "acme/lib", "--to", str(target))
     out = capsys.readouterr().out
     assert "serve with: skillsets-mcp serve --skillset alpha\n" in out
-    assert "--config" not in out
+    shell = out.split("serve with: ")[1].splitlines()[0]
+    assert "--config" not in shell
 
 
 def test_install_warns_about_a_skillset_sync_cannot_fix(
@@ -485,6 +489,55 @@ groups = ["all"]
     assert "re-pinned every source of those tables" in out
     assert "abc123" not in target.read_text(encoding="utf-8")
     assert "def456" in target.read_text(encoding="utf-8")
+
+
+def test_install_prints_a_paste_ready_mcp_fragment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The proposal's last follow-up: the JSON a host actually pastes, not a shell line."""
+    probe = fake_install_probe(tmp_path)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    target = tmp_path / "out" / "acme-lib.toml"
+    run("install", "acme/lib", "--to", str(target))
+    out = capsys.readouterr().out
+    payload = json.loads(out.split("paste into your MCP client: ")[1])
+    assert payload == {
+        "mcpServers": {
+            "acme-lib-alpha": {
+                "command": "uvx",
+                "args": ["skillsets-mcp", "serve", "--skillset", "alpha", "--config", str(target)],
+            },
+            "acme-lib-beta": {
+                "command": "uvx",
+                "args": ["skillsets-mcp", "serve", "--skillset", "beta", "--config", str(target)],
+            },
+        }
+    }
+
+
+def test_install_fragment_omits_the_selector_for_one_skillset(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With one skillset there is nothing to choose, so the fragment stays short."""
+    text = """\
+[groups.all]
+sources = ["."]
+
+[skillset]
+name = "solo"
+title = "Solo"
+groups = ["all"]
+"""
+    probe = fake_install_probe(tmp_path, config=text)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    target = tmp_path / "out" / "acme-lib.toml"
+    run("install", "acme/lib", "--to", str(target))
+    out = capsys.readouterr().out
+    payload = json.loads(out.split("paste into your MCP client: ")[1])
+    assert list(payload["mcpServers"]) == ["acme-lib-solo"]
+    args = payload["mcpServers"]["acme-lib-solo"]["args"]
+    assert "--skillset" not in args
+    assert args[-2:] == ["--config", str(target)]
 
 
 def test_install_hints_sync_for_unresolved_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
