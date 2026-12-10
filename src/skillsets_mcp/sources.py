@@ -18,6 +18,8 @@ replaced by a table that adds `optional` and `ref`:
 
 A ref given that way becomes part of the source's name — ``owner/repo/sub/dirs@v1.2.0``,
 the way the string form spells it — so that two refs of one repository stay two sources.
+Only a git source takes a ref: a local directory has no history to pin, so a ``ref``
+on one is refused rather than read and dropped.
 """
 
 from __future__ import annotations
@@ -91,10 +93,21 @@ def parse_source(spec: str | Mapping[str, Any], *, where: str) -> SkillSource:
     if _URL.match(body) or _GIT_SSH.match(body):
         return _named(_git(locator, body, ref, optional, where), key_ref)
     if _WINDOWS_ABS.match(body) or body.startswith(("/", "~", "./", "../", ".\\", "..\\")):
-        return LocalSource(locator=locator, path=Path(body).expanduser(), optional=optional)
+        return _local(locator, body, ref, optional, where)
     shorthand = _SHORTHAND.fullmatch(body)
     if shorthand is not None:
         return _named(_github(locator, shorthand, ref, optional, where), key_ref)
+    return _local(locator, body, ref, optional, where)
+
+
+def _local(locator: str, body: str, ref: str | None, optional: bool, where: str) -> LocalSource:
+    """A directory on this machine.
+
+    A ref on one is an error: nothing would honour it, so a configuration that
+    asks for a pin would be served whatever the directory holds.
+    """
+    if ref is not None:
+        raise ConfigError(f"{where}: source {locator!r} is a local path and cannot pin a ref")
     return LocalSource(locator=locator, path=Path(body).expanduser(), optional=optional)
 
 

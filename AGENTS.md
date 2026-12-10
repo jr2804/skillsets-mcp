@@ -118,8 +118,9 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
 4. **No validation of our own.** Parsing a skill belongs to FastMCP's `Skill` model
    ("Skill folder 'x' must match its SKILL.md name 'y'"); we wrap its error as
    `CatalogError` and add no second opinion. Only rules FastMCP has no opinion on
-   (duplicate skill names, unknown keys, an `include` naming an unknown skillset or
-   the same one twice, cycles, and several skillsets without a choice) get our messages.
+   (duplicate skill names, unknown keys, a `ref` on a local source, an `include`
+   naming an unknown skillset or the same one twice, cycles, and several skillsets
+   without a choice) get our messages.
 5. **`serve` never fetches.** `serve`, `catalog` and `check` read the cache only;
    `sync` is the only command that fetches — it materialises shallow checkouts under
    `SKILLSETS_CACHE` (through dulwich, no git executable) and records commits in

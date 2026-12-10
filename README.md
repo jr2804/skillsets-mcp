@@ -354,6 +354,9 @@ A source is one of:
   `catalog` and `check` name a source pinned this way `path@ref`, and so does
   `skills.lock.toml`, the way the string form spells it
 
+`ref` pins a git source only. A local path that names one — `{ path = "./skills",
+ref = "v1" }` or `./skills@v1` — is an error, because nothing would honour the pin.
+
 If the path itself contains a `SKILL.md`, it is one skill; otherwise the directory is a
 container scanned up to three levels deep, and the shallowest `SKILL.md` shadows deeper
 ones — the same convention as `npx skills add`. A source marked `optional = true` is

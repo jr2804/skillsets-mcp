@@ -41,8 +41,9 @@ Kept compact — agents hallucinate less when they know where definitions live.
   **container** scanned up to `MAX_DEPTH` (3) levels; a `SKILL.md` stops the descent,
   so the shallowest skill shadows deeper ones.
 - Sources may be local paths or git repositories (`owner/repo[@ref][/sub/dir]`, full
-  URLs, `git@` scp syntax). A relative local path resolves against the directory of
-  the config file that declared the skillset, not the working directory. A skill name
+  URLs, `git@` scp syntax); only a git source takes a `ref`. A relative local path
+  resolves against the directory of the config file that declared the skillset, not
+  the working directory. A skill name
   may be provided only once across a skillset and the skillsets it includes; a
   duplicate is an error naming the source, or both sources.
 - Inside a skill, files are addressed relative to the skill root

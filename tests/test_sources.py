@@ -88,6 +88,19 @@ def test_bare_name_is_local() -> None:
     assert isinstance(parse_source("skills", where="conf"), LocalSource)
 
 
+def test_local_path_ref_key_is_refused() -> None:
+    """A directory has no history to pin: reading the table and dropping the key would serve whatever it holds."""
+    with pytest.raises(ConfigError, match=r"source '\./skills' is a local path and cannot pin a ref"):
+        parse_source({"path": "./skills", "ref": "v1"}, where="conf")
+
+
+def test_local_path_inline_ref_is_refused() -> None:
+    """The string form is refused too, whichever way the path is spelled."""
+    for locator in ("/abs/skills@v1", "~/skills@v1", "skills@v1"):
+        with pytest.raises(ConfigError, match="is a local path and cannot pin a ref"):
+            parse_source(locator, where="conf")
+
+
 def test_table_form() -> None:
     source = parse_source({"path": "owner/repo/skills/x", "ref": "dev", "optional": True}, where="conf")
     assert isinstance(source, GitSource)
