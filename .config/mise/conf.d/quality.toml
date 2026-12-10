@@ -9,6 +9,7 @@ description = "Run all quality checks"
 depends = [
   "test",
   "lint",
+  "typecheck",
   "spell",
   "format",
   "format-md",

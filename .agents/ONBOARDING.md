@@ -26,10 +26,10 @@ and the CLI. Full docs at `README.md` or `docs/`.
 mise dev        # install dependencies (uv sync -U --dev --all-extras --all-groups)
 mise test       # run pytest with coverage (100 % gate)
 mise lint       # ruff check --fix --unsafe-fixes
-mise typecheck  # ty check — in neither `mise all` nor CI; run it explicitly
+mise typecheck  # ty check — in `mise all`, not in CI
 mise spell      # codespell
 mise format     # pyreorder + ruff format + ruff import sort
-mise all        # test → lint → spell → format → format-md → docs
+mise all        # test → lint → typecheck → spell → format → format-md → docs
 
 uv run skillsets-mcp sync --config examples/basic.toml   # fetch the git sources
 uv run skillsets-mcp catalog --config examples/basic.toml  # list the skills

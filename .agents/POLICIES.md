@@ -108,10 +108,10 @@ rationale. Cut first; split the subtree only as a last resort.
 ## Verification
 
 ```bash
-mise all        # test → lint → spell → format → format-md → docs (no typecheck)
+mise all        # test → lint → typecheck → spell → format → format-md → docs
 mise test       # pytest with coverage gate (100 %)
 mise lint       # ruff check --fix --unsafe-fixes
-mise typecheck  # ty — in neither `all` nor CI; run explicitly
+mise typecheck  # ty — in `all`, not in CI
 mise spell      # codespell (CI quality job runs lint + spell)
 mise format     # pyreorder → ruff format → ruff import sort
 mise format-md  # rumdl fmt over src/, docs/, tests/, ./

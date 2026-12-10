@@ -559,10 +559,10 @@ skillsets-mcp --install-completion
 mise dev        # uv sync -U --dev --all-extras --all-groups
 mise test       # uv run pytest (100 % coverage gate)
 mise lint       # ruff check --fix --unsafe-fixes
-mise typecheck  # ty check src/ tests/   (in neither `mise all` nor CI)
+mise typecheck  # ty check src/ tests/   (in `mise all`, not in CI)
 mise spell      # codespell src/ tests/
 mise format     # pyreorder + ruff format + ruff import sort
-mise all        # test + lint + spell + format + format-md + docs
+mise all        # test + lint + typecheck + spell + format + format-md + docs
 ```
 
 A focused run needs `--no-cov` — the coverage gate fails below 100 % on a partial suite:
