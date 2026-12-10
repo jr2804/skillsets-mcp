@@ -1,6 +1,8 @@
 # Skillsets MCP
 
-<!-- BANNER: 21:9 hero image, centered, width=100% -->
+<p align="center">
+  <img src="https://raw.githubusercontent.com/jr2804/skillsets-mcp/main/assets/readme/banner.png" alt="skillsets-mcp — named sets of agent skills served over MCP" width="100%">
+</p>
 
 Serve named sets of agent skills (**skillsets**) over the
 [Model Context Protocol](https://modelcontextprotocol.io), so an MCP host can read them

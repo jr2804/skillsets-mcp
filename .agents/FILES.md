@@ -32,6 +32,7 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | mise tasks             | `.config/mise/config.toml` + `.config/mise/conf.d/*.toml`       | `[tasks.dev]`, `[tasks.test]`, ...              |
 | Copier answers         | `.copier-answers.yml`                                           | Template version + answers (regenerated)        |
 | Pre-commit config      | `.pre-commit-config.yaml`                                       | Hook list                                       |
+| README banner          | `assets/readme/banner.png`                                     | 1680×360 PNG, referenced from the README header |
 | Dev-feature installers | `.config/mise/data/*.csv` + `scripts/install_dev_features.py`   | `add-skills`, `add-mcp-servers <agent>`         |
 
 ## Skill sources (external, not in this repo)
