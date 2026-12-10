@@ -20,9 +20,9 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | Cache and lock         | `src/skillsets_mcp/cache.py`                                    | `CACHE_ENV`, `LOCK_NAME`, `source_dir`, `write_lock` |
 | Git access             | `src/skillsets_mcp/git.py`                                      | `clone`, `update`, `head`, `origin`, `tag_at_head` (dulwich) |
 | Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`                  |
-| Skill resolution       | `src/skillsets_mcp/catalog.py`                                  | `SKILL_FILE`, `MAX_DEPTH`, `expand_groups`, `resolve_group`, `resolve_skillset`, `discover_skills` |
+| Skill resolution       | `src/skillsets_mcp/catalog.py`                                  | `SKILL_FILE`, `MAX_DEPTH`, `expand_skillsets`, `resolve_sources`, `resolve_skillset`, `discover_skills` |
 | MCP surface            | `src/skillsets_mcp/server.py`                                   | `build_server`, `list_skills`, `read_skill`    |
-| Reference config       | `examples/{basic,composed}.toml`                                 | `[groups.*]`, `[skillset]`/`[skillsets.*]`    |
+| Reference config       | `examples/{basic,composed}.toml`                                 | `[skillsets.*]`: `sources`, `include`, `title`, `description` |
 | Repository install     | `src/skillsets_mcp/install.py`                                  | `probe`, `install`, `render`, `CONFIG_FILES`, `MARKER` |
 | Test suite             | `tests/`                                                        | `test_*.py`, `conftest.py`                      |
 | Project metadata       | `pyproject.toml`                                                | `[project]`, `[tool.pytest.ini_options]`        |
@@ -41,9 +41,9 @@ Kept compact — agents hallucinate less when they know where definitions live.
   so the shallowest skill shadows deeper ones.
 - Sources may be local paths or git repositories (`owner/repo[@ref][/sub/dir]`, full
   URLs, `git@` scp syntax). A relative local path resolves against the directory of
-  the config file that declared the group, not the working directory. A skill name
-  may be provided only once across the selected groups; a duplicate is an error
-  naming both sources.
+  the config file that declared the skillset, not the working directory. A skill name
+  may be provided only once across a skillset and the skillsets it includes; a
+  duplicate is an error naming the source, or both sources.
 - Inside a skill, files are addressed relative to the skill root
   (`references/procedures.md`, not `<skill-id>/references/…`).
 - `Skill.files` values are **bytes** on the client side; the server decodes them with

@@ -1,24 +1,19 @@
-# Groups can be combined into new groups. Referenced groups come first, and a
-# group is only expanded once, so a diamond dependency is fine. Several skillsets
-# may be declared; serve or list one of them with --skillset <name>.
+# Skillsets can include other skillsets. Included skillsets come first, and a
+# skillset is only expanded once, so a diamond dependency is fine. Any skillset can be
+# served, including one another includes; with several roots, name one with
+# --skillset <name>.
 
-[groups.core]
+[skillsets.core]
 sources = ["acme/skill-library/skills/core"]
-
-[groups.python]
-groups = ["core"]
-sources = ["acme/skill-library/skills/python"]
-
-[groups.typescript]
-groups = ["core"]
-sources = ["acme/skill-library/skills/typescript"]
 
 [skillsets.python]
 title = "Python"
 description = "Core plus Python skills."
-groups = ["python"]
+include = ["core"]
+sources = ["acme/skill-library/skills/python"]
 
 [skillsets.typescript]
 title = "TypeScript"
 description = "Core plus TypeScript skills."
-groups = ["typescript"]
+include = ["core"]
+sources = ["acme/skill-library/skills/typescript"]

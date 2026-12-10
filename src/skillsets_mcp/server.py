@@ -24,7 +24,7 @@ before you write anything.
 
 def build_server(skillset: Skillset, skills: Sequence[Skill]) -> FastMCP:
     """The server for one skillset; ``skills`` must be non-empty."""
-    intro = f"The {skillset.title} skillset."
+    intro = f"The {skillset.title or skillset.name} skillset."
     if skillset.description:
         intro = f"{intro} {skillset.description}"
     mcp = FastMCP(

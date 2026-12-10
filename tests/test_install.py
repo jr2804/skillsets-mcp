@@ -16,41 +16,38 @@ from skillsets_mcp.config import Config, Skillset, load_config
 from skillsets_mcp.errors import CatalogError, ConfigError
 
 CONFIG = """\
-[groups.base]
+[skillsets.base]
 sources = ["acme/lib/skills/base"]
 
-[groups.layered]
-groups = ["base"]
+[skillsets.layered]
+include = ["base"]
 sources = ["https://gitlab.example/tools/skills"]
 
 [skillsets.alpha]
 title = "Alpha Writer"
 description = "The alpha skillset."
-groups = ["base"]
+include = ["base"]
 
 [skillsets.beta]
 title = "Beta Writer"
-groups = ["layered"]
+include = ["layered"]
 """
 
 FOREIGN_REF = CONFIG.replace('"https://gitlab.example/tools/skills"', '{ path = "https://gitlab.example/tools/skills", ref = "v1" }')
 
-#: Two repositories with the same skillset name, the collision `install` has to refuse.
-SAME_NAME = '''\
-[groups.all]
-sources = ["acme/lib/skills"]
-
+#: Two repositories declaring the same skillset over a source neither of them owns, so
+#: the rendered tables are identical and only the file's owner tells them apart.
+SAME_NAME = """\
 [skillsets.all]
 title = "All"
 description = "Everything this repository offers."
-groups = ["all"]
-'''
+sources = ["https://gitlab.example/tools/skills"]
+"""
 
 #: Every shape an installed file must survive: `install` writes TOML that
 #: `load_config` re-reads, whatever the sources looked like in the repository.
 ROUND_TRIP_CASES = {
     "several-skillsets": (CONFIG, "https://github.com/acme/lib.git"),
-    "all-groups": (CONFIG.replace('groups = ["layered"]\n', ""), "https://github.com/acme/lib.git"),
     "local-source": (CONFIG.replace('"acme/lib/skills/base"', '"./skills/base"'), "https://github.com/acme/lib.git"),
     "foreign-ref": (FOREIGN_REF, "https://github.com/acme/lib.git"),
     "inline-ref": (CONFIG.replace('"https://gitlab.example/tools/skills"', '"acme/other@v1"'), "https://github.com/acme/lib.git"),
@@ -67,30 +64,30 @@ ROUND_TRIP_CASES = {
 def test_render_round_trips_through_load_config(tmp_path: Path, case: str) -> None:
     text, url = ROUND_TRIP_CASES[case]
     probe = probe_of(tmp_path, text, url=url)
-    written = round_trip(tmp_path, probe, probe.config.skillsets)
-    assert [item.name for item in written.skillsets] == ["alpha", "beta"]
-    assert set(written.groups) == {"acme-lib-base", "acme-lib-layered"} if url else set(written.groups) == {"lib-base", "lib-layered"}
+    written = round_trip(tmp_path, probe, declared(probe))
+    prefix = "acme-lib" if url else "lib"
+    assert sorted(written.skillsets) == [f"{prefix}-{name}" for name in ("alpha", "base", "beta", "layered")]
 
 
 def test_render_pins_repository_sources(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
-    rendered = installer.render(probe, probe.config.skillsets, pin="commit")
+    rendered = installer.render(probe, declared(probe), pin="commit")
     assert 'sources = ["acme/lib/skills/base@abc123"]' in rendered
-    assert '[groups."acme-lib-base"]' in rendered
+    assert '[skillsets."acme-lib-base"]' in rendered
 
 
 def test_render_rewrites_local_sources(tmp_path: Path) -> None:
     text = CONFIG.replace('"acme/lib/skills/base"', '"./skills/base"')
     probe = probe_of(tmp_path, text)
     (probe.root / "skills" / "base").mkdir(parents=True)
-    rendered = installer.render(probe, probe.config.skillsets, pin="commit")
+    rendered = installer.render(probe, declared(probe), pin="commit")
     assert 'sources = ["acme/lib/skills/base@abc123"]' in rendered
 
 
 def test_render_rewrites_local_sources_without_a_remote(tmp_path: Path) -> None:
     text = CONFIG.replace('"acme/lib/skills/base"', '"./skills/base"')
     probe = probe_of(tmp_path, text, url=None)
-    rendered = installer.render(probe, probe.config.skillsets, pin="commit")
+    rendered = installer.render(probe, declared(probe), pin="commit")
     assert f'sources = ["{(probe.root / "skills" / "base").as_posix()}"]' in rendered
 
 
@@ -98,7 +95,7 @@ def test_render_rejects_local_sources_outside(tmp_path: Path) -> None:
     text = CONFIG.replace('"acme/lib/skills/base"', '"../outside"')
     probe = probe_of(tmp_path, text)
     with pytest.raises(ConfigError, match="outside the repository"):
-        installer.render(probe, probe.config.skillsets, pin="commit")
+        installer.render(probe, declared(probe), pin="commit")
 
 
 def test_render_resolves_a_relative_source_from_the_declaring_file(tmp_path: Path) -> None:
@@ -108,7 +105,7 @@ def test_render_resolves_a_relative_source_from_the_declaring_file(tmp_path: Pat
     (root / "skills" / "base").mkdir(parents=True)
     file = root / "skillsets" / "alpha.toml"
     file.write_text(
-        '[groups.base]\nsources = ["../skills/base"]\n\n[skillsets.alpha]\ngroups = ["base"]\n',
+        '[skillsets.base]\nsources = ["../skills/base"]\n\n[skillsets.alpha]\ninclude = ["base"]\n',
         encoding="utf-8",
         newline="\n",
     )
@@ -121,7 +118,7 @@ def test_render_resolves_a_relative_source_from_the_declaring_file(tmp_path: Pat
         config_files=(file,),
         config=load_config([file]),
     )
-    rendered = installer.render(probe, probe.config.skillsets, pin="commit")
+    rendered = installer.render(probe, declared(probe), pin="commit")
     assert 'sources = ["acme/lib/skills/base@abc123"]' in rendered
 
 
@@ -130,22 +127,18 @@ def test_render_still_rejects_a_relative_source_escaping_from_a_subdirectory(tmp
     root = tmp_path / "repo"
     (root / "skillsets").mkdir(parents=True)
     file = root / "skillsets" / "alpha.toml"
-    file.write_text(
-        '[groups.base]\nsources = ["../../outside"]\n\n[skillsets.alpha]\ngroups = ["base"]\n',
-        encoding="utf-8",
-        newline="\n",
-    )
-    probe = probe_of(tmp_path, '[groups.base]\nsources = ["../../outside"]\n\n[skillsets.alpha]\ngroups = ["base"]\n')
-    probe = replace(probe, config_files=(file,), config=load_config([file]))
+    text = '[skillsets.base]\nsources = ["../../outside"]\n\n[skillsets.alpha]\ninclude = ["base"]\n'
+    file.write_text(text, encoding="utf-8", newline="\n")
+    probe = replace(probe_of(tmp_path, text), config_files=(file,), config=load_config([file]))
     with pytest.raises(ConfigError, match="outside the repository"):
-        installer.render(probe, probe.config.skillsets, pin="commit")
+        installer.render(probe, declared(probe), pin="commit")
 
 
 def test_render_rejects_a_file_url_source(tmp_path: Path) -> None:
     text = CONFIG.replace('"acme/lib/skills/base"', '"file:///etc/skills"')
     probe = probe_of(tmp_path, text)
     with pytest.raises(ConfigError, match="local path, not a repository"):
-        installer.render(probe, probe.config.skillsets, pin="commit")
+        installer.render(probe, declared(probe), pin="commit")
 
 
 def test_render_keeps_foreign_sources(tmp_path: Path) -> None:
@@ -154,38 +147,43 @@ def test_render_keeps_foreign_sources(tmp_path: Path) -> None:
         '{ path = "https://gitlab.example/tools/skills", ref = "v1", optional = true }',
     )
     probe = probe_of(tmp_path, text)
-    rendered = installer.render(probe, probe.config.skillsets, pin="commit")
+    rendered = installer.render(probe, declared(probe), pin="commit")
     assert '{ path = "https://gitlab.example/tools/skills", ref = "v1", optional = true }' in rendered
 
 
 def test_render_keeps_a_foreign_subdirectory_source(tmp_path: Path) -> None:
     text = CONFIG.replace('"https://gitlab.example/tools/skills"', '{ path = "acme/other/skills", optional = true }')
     probe = probe_of(tmp_path, text)
-    rendered = installer.render(probe, probe.config.skillsets, pin="commit")
+    rendered = installer.render(probe, declared(probe), pin="commit")
     assert '{ path = "acme/other/skills", optional = true }' in rendered
-    assert [item.name for item in round_trip(tmp_path, probe, probe.config.skillsets).skillsets] == ["alpha", "beta"]
+    assert sorted(round_trip(tmp_path, probe, declared(probe)).skillsets) == [
+        "acme-lib-alpha",
+        "acme-lib-base",
+        "acme-lib-beta",
+        "acme-lib-layered",
+    ]
 
 
 def test_render_shares_children_once(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
-    rendered = installer.render(probe, probe.config.skillsets, pin="commit")
-    assert rendered.count('[groups."acme-lib-base"]') == 1
-    assert 'groups = ["acme-lib-layered"]' in rendered
+    rendered = installer.render(probe, declared(probe), pin="commit")
+    assert rendered.count('[skillsets."acme-lib-base"]') == 1
+    assert 'include = ["acme-lib-layered"]' in rendered
 
 
 def test_render_omits_an_empty_description(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
-    rendered = installer.render(probe, (probe.config.skillsets[1],), pin="commit")
+    rendered = installer.render(probe, (probe.config.skillsets["beta"],), pin="commit")
     assert 'description = ""' not in rendered
     assert 'title = "Beta Writer"' in rendered
 
 
-def test_render_namespaces_groups_and_skillsets(tmp_path: Path) -> None:
+def test_render_namespaces_every_name(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
-    rendered = installer.render(probe, probe.config.skillsets, pin="commit", namespace="acme")
-    assert '[groups."acme-base"]' in rendered
-    assert '[groups."acme-layered"]' in rendered
-    assert 'groups = ["acme-base"]' in rendered
+    rendered = installer.render(probe, declared(probe), pin="commit", namespace="acme")
+    assert '[skillsets."acme-base"]' in rendered
+    assert '[skillsets."acme-layered"]' in rendered
+    assert 'include = ["acme-base"]' in rendered
     assert '[skillsets."acme-alpha"]' in rendered
     assert "acme/lib/skills/base@abc123" in rendered
     assert "acme-acme-lib" not in rendered
@@ -193,22 +191,21 @@ def test_render_namespaces_groups_and_skillsets(tmp_path: Path) -> None:
 
 def test_render_without_a_namespace_is_unchanged(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
-    plain = installer.render(probe, probe.config.skillsets, pin="commit")
-    assert plain == installer.render(probe, probe.config.skillsets, pin="commit", namespace=None)
+    plain = installer.render(probe, declared(probe), pin="commit")
+    assert plain == installer.render(probe, declared(probe), pin="commit", namespace=None)
 
 
 def test_render_namespaced_round_trips(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
-    written = round_trip(tmp_path, probe, probe.config.skillsets, namespace="acme")
-    assert [item.name for item in written.skillsets] == ["acme-alpha", "acme-beta"]
-    assert set(written.groups) == {"acme-base", "acme-layered"}
+    written = round_trip(tmp_path, probe, declared(probe), namespace="acme")
+    assert sorted(written.skillsets) == ["acme-alpha", "acme-base", "acme-beta", "acme-layered"]
 
 
 @pytest.mark.parametrize("bad", ["", "has space", "sla/sh", "ünï"])
 def test_namespace_is_validated(tmp_path: Path, bad: str) -> None:
     probe = probe_of(tmp_path)
     with pytest.raises(CatalogError, match="invalid namespace"):
-        installer.render(probe, probe.config.skillsets, pin="commit", namespace=bad)
+        installer.render(probe, declared(probe), pin="commit", namespace=bad)
 
 
 def test_install_validates_the_namespace(tmp_path: Path) -> None:
@@ -359,13 +356,13 @@ def test_probe_reads_the_config_directory(tmp_path: Path) -> None:
     (root / "skillsets.toml").unlink()
     directory = root / ".config" / "skillsets"
     directory.mkdir(parents=True)
-    (directory / "config.toml").write_text("[groups.base]\nsources = [\"./skills\"]\n", encoding="utf-8", newline="\n")
+    (directory / "config.toml").write_text('[skillsets.base]\nsources = ["./skills"]\n', encoding="utf-8", newline="\n")
     (directory / "conf.d").mkdir()
     dropin = directory / "conf.d" / "extra.toml"
-    dropin.write_text('[skillsets.all]\ntitle = "Everything"\n', encoding="utf-8", newline="\n")
+    dropin.write_text('[skillsets.all]\ntitle = "Everything"\ninclude = ["base"]\n', encoding="utf-8", newline="\n")
     probe = installer.probe(str(root))
     assert probe.config_files == (directory / "config.toml", dropin)
-    assert [item.name for item in probe.config.skillsets] == ["all"]
+    assert sorted(probe.config.skillsets) == ["all", "base"]
 
 
 def test_probe_reads_a_skillsets_directory(tmp_path: Path) -> None:
@@ -402,7 +399,7 @@ def test_probe_skips_the_hidden_local_spellings(tmp_path: Path) -> None:
     """`config.toml` is outranked by `config.local.toml`, `.config.toml` and `.config.local.toml`.
 
     All three are one machine's overrides; probing them beside the shared file would
-    report every group in it twice.
+    report every skillset in it twice.
     """
     root = git_repo(tmp_path / "repo")
     (root / "skillsets.toml").unlink()
@@ -461,11 +458,12 @@ def test_probe_rejects_a_plain_directory(tmp_path: Path) -> None:
 def test_install_writes_pins_and_is_idempotent(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
-    written, names, changed, _ = installer.install(str(root), to=target)
-    assert (written, names, changed) == (target, ("alpha", "beta"), True)
+    names = ("acme-lib-base", "acme-lib-layered", "acme-lib-alpha", "acme-lib-beta")
+    written, written_names, changed, _ = installer.install(str(root), to=target)
+    assert (written, written_names, changed) == (target, names, True)
     text = target.read_text(encoding="utf-8")
     assert f"acme/lib/skills/base@{installer.probe(str(root)).commit}" in text
-    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False, False)
+    assert installer.install(str(root), to=target) == (target, names, False, False)
 
 
 def test_install_round_trips(tmp_path: Path) -> None:
@@ -473,8 +471,7 @@ def test_install_round_trips(tmp_path: Path) -> None:
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target, namespace="acme")
     written = load_config([target])
-    assert [item.name for item in written.skillsets] == ["acme-alpha", "acme-beta"]
-    assert set(written.groups) == {"acme-base", "acme-layered"}
+    assert sorted(written.skillsets) == ["acme-alpha", "acme-base", "acme-beta", "acme-layered"]
 
 
 def test_install_writes_into_a_directory(tmp_path: Path) -> None:
@@ -496,7 +493,7 @@ def test_install_creates_a_directory_target(tmp_path: Path) -> None:
 def test_install_selects_one_skillset(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     _, names, _, _ = installer.install(str(root), to=tmp_path / "x.toml", skillset="beta")
-    assert names == ("beta",)
+    assert names == ("acme-lib-base", "acme-lib-layered", "acme-lib-beta")
 
 
 def test_install_appends_a_second_skillset(tmp_path: Path) -> None:
@@ -504,52 +501,67 @@ def test_install_appends_a_second_skillset(tmp_path: Path) -> None:
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target, skillset="alpha")
     first = target.read_text(encoding="utf-8")
-    assert installer.install(str(root), to=target, skillset="beta") == (target, ("beta",), True, False)
+    assert installer.install(str(root), to=target, skillset="beta") == (
+        target,
+        ("acme-lib-base", "acme-lib-layered", "acme-lib-beta"),
+        True,
+        False,
+    )
     text = target.read_text(encoding="utf-8")
     assert text.startswith(first)
-    assert '[skillsets."alpha"]' in text
-    assert '[skillsets."beta"]' in text
-    assert set(load_config([target]).groups) == {"acme-lib-base", "acme-lib-layered"}
+    assert '[skillsets."acme-lib-alpha"]' in text
+    assert '[skillsets."acme-lib-beta"]' in text
+    assert set(load_config([target]).skillsets) == {"acme-lib-base", "acme-lib-layered", "acme-lib-alpha", "acme-lib-beta"}
 
 
-def test_install_keeps_hand_edits_and_declared_tables(tmp_path: Path) -> None:
+def test_install_keeps_a_hand_edit_to_a_table_it_did_not_change(tmp_path: Path) -> None:
+    """A retitled table is an edit to keep, not a different definition."""
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
-    target.write_text(
-        f'{installer.MARKER} from acme/lib@abc123.\n# my own note\n\n[skillsets."beta"]\ntitle = "Hand written"\n',
-        encoding="utf-8",
-        newline="\n",
-    )
+    names = ("acme-lib-base", "acme-lib-layered", "acme-lib-alpha", "acme-lib-beta")
     installer.install(str(root), to=target)
     text = target.read_text(encoding="utf-8")
-    assert "# my own note" in text
-    assert 'title = "Hand written"' in text
-    assert text.count('[skillsets."beta"]') == 1
-    assert '[skillsets."alpha"]' in text
-    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False, False)
+    edited = text.replace('title = "Beta Writer"', 'title = "Hand written"')
+    assert edited != text
+    target.write_text(edited, encoding="utf-8", newline="\n")
+    assert installer.install(str(root), to=target) == (target, names, False, False)
+    assert 'title = "Hand written"' in target.read_text(encoding="utf-8")
 
 
 def test_install_refuses_a_same_named_skillset_from_another_repository(tmp_path: Path) -> None:
-    """Two repositories publishing `[skillsets.all]` must not silently lose one."""
+    """Two repositories writing the same name into one file must not silently lose one."""
     target = tmp_path / "installed.toml"
     lib = git_repo(tmp_path / "lib", config=SAME_NAME)
     tools = git_repo(tmp_path / "tools", config=SAME_NAME, remote="https://github.com/acme/tools.git")
-    installer.install(str(lib), to=target)
-    with pytest.raises(ConfigError, match="already declares skillset 'all'"):
-        installer.install(str(tools), to=target)
-    assert target.read_text(encoding="utf-8").count('[skillsets."all"]') == 1
+    installer.install(str(lib), to=target, namespace="shared")
+    with pytest.raises(ConfigError, match="already declares skillset 'shared-all'"):
+        installer.install(str(tools), to=target, namespace="shared")
+    assert target.read_text(encoding="utf-8").count('[skillsets."shared-all"]') == 1
     # A namespace is the documented way to keep both.
     assert installer.install(str(tools), to=target, namespace="tools") == (target, ("tools-all",), True, False)
-    assert {item.name for item in load_config([target]).skillsets} == {"all", "tools-all"}
+    assert set(load_config([target]).skillsets) == {"shared-all", "tools-all"}
+
+
+def test_install_from_another_repository_does_not_collide_by_default(tmp_path: Path) -> None:
+    """The repository prefix is what keeps two catalogues apart without a namespace."""
+    root = git_repo(tmp_path / "repo")
+    target = tmp_path / "installed.toml"
+    installer.install(str(root), to=target)
+    other = git_repo(tmp_path / "second", remote="https://github.com/acme/second.git")
+    _, names, changed, _ = installer.install(str(other), to=target)
+    assert names == ("acme-second-base", "acme-second-layered", "acme-second-alpha", "acme-second-beta")
+    assert changed
+    assert len(load_config([target]).skillsets) == 8
 
 
 def test_install_allows_the_same_repository_to_append_again(tmp_path: Path) -> None:
     """Re-running install for one repository stays idempotent; only a foreign owner is refused."""
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
+    names = ("acme-lib-base", "acme-lib-layered", "acme-lib-alpha", "acme-lib-beta")
     installer.install(str(root), to=target)
-    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False, False)
-    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("alpha",), False, False)
+    assert installer.install(str(root), to=target) == (target, names, False, False)
+    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("acme-lib-base", "acme-lib-alpha"), False, False)
 
 
 def test_install_force_rewrites_a_marked_file(tmp_path: Path) -> None:
@@ -559,9 +571,9 @@ def test_install_force_rewrites_a_marked_file(tmp_path: Path) -> None:
     _, names, changed, _ = installer.install(str(root), to=target, skillset="beta", force=True)
     text = target.read_text(encoding="utf-8")
     assert changed
-    assert names == ("beta",)
-    assert '[skillsets."alpha"]' not in text
-    assert '[groups."acme-lib-base"]' in text
+    assert names == ("acme-lib-base", "acme-lib-layered", "acme-lib-beta")
+    assert '[skillsets."acme-lib-alpha"]' not in text
+    assert '[skillsets."acme-lib-base"]' in text
 
 
 def test_install_rejects_broken_toml_in_a_marked_file(tmp_path: Path) -> None:
@@ -603,7 +615,7 @@ def test_install_repins_after_the_checkout_moved(tmp_path: Path) -> None:
     second = installer.probe(str(root)).commit
     assert first != second
     result = installer.install(str(root), to=target, skillset="alpha")
-    assert result == (target, ("alpha",), True, True)
+    assert result == (target, ("acme-lib-base", "acme-lib-alpha"), True, True)
     after = target.read_text(encoding="utf-8")
     assert f"skills/base@{first}" in before
     assert f"skills/base@{second}" in after
@@ -614,7 +626,12 @@ def test_install_repins_only_the_sources_the_selected_skillset_names(tmp_path: P
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target, skillset="alpha")
-    assert installer.install(str(root), to=target, skillset="beta") == (target, ("beta",), True, False)
+    assert installer.install(str(root), to=target, skillset="beta") == (
+        target,
+        ("acme-lib-base", "acme-lib-layered", "acme-lib-beta"),
+        True,
+        False,
+    )
     (root / "skills" / "alpha" / "SKILL.md").write_text("---\nname: alpha\ndescription: Edited.\n---\n", encoding="utf-8", newline="\n")
     repo = porcelain.Repo(str(root))
     porcelain.add(repo, paths=["skills/alpha/SKILL.md"])
@@ -623,7 +640,7 @@ def test_install_repins_only_the_sources_the_selected_skillset_names(tmp_path: P
     before = target.read_text(encoding="utf-8")
     edited = before.replace('title = "Beta Writer"', 'title = "Beta Writer, locally titled"')
     target.write_text(edited, encoding="utf-8", newline="\n")
-    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("alpha",), True, True)
+    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("acme-lib-base", "acme-lib-alpha"), True, True)
     after = target.read_text(encoding="utf-8")
     assert "Beta Writer, locally titled" in after
     assert "gitlab.example/tools/skills" in after
@@ -631,8 +648,8 @@ def test_install_repins_only_the_sources_the_selected_skillset_names(tmp_path: P
 
 
 def test_repin_keeps_a_pin_the_fresh_render_does_not_name() -> None:
-    existing = f'{installer.MARKER} from acme/lib@aaa.\n\n[groups.x]\nsources = ["other/lib/skills@bbb"]\n'
-    fresh = f'{installer.MARKER} from acme/lib@ccc.\n\n[groups.y]\nsources = ["acme/lib/skills@ddd"]\n'
+    existing = f'{installer.MARKER} from acme/lib@aaa.\n\n[skillsets.x]\nsources = ["other/lib/skills@bbb"]\n'
+    fresh = f'{installer.MARKER} from acme/lib@ccc.\n\n[skillsets.y]\nsources = ["acme/lib/skills@ddd"]\n'
     text, moved = installer._repin(existing, fresh)
     assert not moved
     assert installer._pins(text) == (("other/lib/skills", "bbb"),)
@@ -643,18 +660,23 @@ def test_install_reports_an_unchanged_reinstall_as_unchanged(tmp_path: Path) -> 
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target, skillset="alpha")
-    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("alpha",), False, False)
+    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("acme-lib-base", "acme-lib-alpha"), False, False)
 
 
 def test_install_adds_a_namespaced_skillset_next_to_an_unprefixed_one(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target, skillset="alpha")
-    assert installer.install(str(root), to=target, skillset="alpha", namespace="acme") == (target, ("acme-alpha",), True, False)
+    assert installer.install(str(root), to=target, skillset="alpha", namespace="acme") == (
+        target,
+        ("acme-base", "acme-alpha"),
+        True,
+        False,
+    )
     text = target.read_text(encoding="utf-8")
-    assert '[skillsets."alpha"]' in text
+    assert '[skillsets."acme-lib-alpha"]' in text
     assert '[skillsets."acme-alpha"]' in text
-    assert set(load_config([target]).groups) == {"acme-lib-base", "acme-base"}
+    assert set(load_config([target]).skillsets) == {"acme-lib-base", "acme-lib-alpha", "acme-base", "acme-alpha"}
 
 
 def test_owner_reads_every_header_shape(tmp_path: Path) -> None:
@@ -671,9 +693,9 @@ def test_owner_reads_every_header_shape(tmp_path: Path) -> None:
 def test_install_refuses_a_same_owner_table_whose_definition_diverged(tmp_path: Path) -> None:
     """The skip in `_merged` is only safe while the table still says what the repo says.
 
-    A group edited in the installed file — here one whose source moved elsewhere — would
-    otherwise be kept while the header keeps claiming the new pin, so `install` would
-    exit 0 over a configuration it did not write and cannot vouch for.
+    A skillset edited in the installed file — here one whose source moved elsewhere —
+    would otherwise be kept while the header keeps claiming the new pin, so `install`
+    would exit 0 over a configuration it did not write and cannot vouch for.
     """
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
@@ -693,53 +715,20 @@ def test_install_keeps_a_hand_commented_table_it_did_not_change(tmp_path: Path) 
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target, skillset="alpha")
     text = target.read_text(encoding="utf-8")
-    commented = text.replace('\n[groups."acme-lib-base"]', '\n# the base set\n[groups."acme-lib-base"]')
+    commented = text.replace('\n[skillsets."acme-lib-base"]', '\n# the base set\n[skillsets."acme-lib-base"]')
     assert commented != text
     target.write_text(commented, encoding="utf-8", newline="\n")
-    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("alpha",), False, False)
+    assert installer.install(str(root), to=target, skillset="alpha") == (target, ("acme-lib-base", "acme-lib-alpha"), False, False)
     assert "# the base set" in target.read_text(encoding="utf-8")
 
 
-def test_install_refuses_a_colliding_skillset_from_another_repository(tmp_path: Path) -> None:
-    root = git_repo(tmp_path / "repo")
-    target = tmp_path / "installed.toml"
-    installer.install(str(root), to=target)
-    before = target.read_text(encoding="utf-8")
-    other = git_repo(tmp_path / "second", remote="https://github.com/acme/second.git")
-    with pytest.raises(ConfigError, match="already declares skillset 'alpha'") as exc_info:
-        installer.install(str(other), to=target)
-    assert target.read_text(encoding="utf-8") == before
-    assert "--namespace <name> to keep both, or --force to replace the file" in str(exc_info.value)
-
-
-def test_install_appends_a_namespaced_repository_next_to_an_unprefixed_one(tmp_path: Path) -> None:
-    root = git_repo(tmp_path / "repo")
-    target = tmp_path / "installed.toml"
-    installer.install(str(root), to=target)
-    other = git_repo(tmp_path / "second", remote="https://github.com/acme/second.git")
-    _, names, changed, _ = installer.install(str(other), to=target, namespace="second")
-    assert (names, changed) == (("second-alpha", "second-beta"), True)
-    written = load_config([target])
-    assert [item.name for item in written.skillsets] == ["alpha", "beta", "second-alpha", "second-beta"]
-    assert set(written.groups) == {"acme-lib-base", "acme-lib-layered", "second-base", "second-layered"}
-
-
-def test_install_repeats_the_same_repository_without_colliding(tmp_path: Path) -> None:
-    root = git_repo(tmp_path / "repo")
-    target = tmp_path / "installed.toml"
-    installer.install(str(root), to=target, skillset="alpha")
-    assert installer.install(str(root), to=target, skillset="beta") == (target, ("beta",), True, False)
-    assert installer.install(str(root), to=target) == (target, ("alpha", "beta"), False, False)
-    assert len(load_config([target]).skillsets) == 2
-
-
-def test_install_refuses_a_same_owner_group_whose_child_list_diverged(tmp_path: Path) -> None:
-    """`groups = [...]` is part of a group's identity too: a different composition is a different group."""
+def test_install_refuses_a_same_owner_table_whose_include_list_diverged(tmp_path: Path) -> None:
+    """`include = [...]` is part of a skillset's identity too: a different composition is a different skillset."""
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target)
     text = target.read_text(encoding="utf-8")
-    before = text.replace('groups = ["acme-lib-base"]\n\n[skillsets."alpha"]', 'groups = []\n\n[skillsets."alpha"]')
+    before = text.replace('include = ["acme-lib-base"]', "include = []")
     assert before != text
     target.write_text(before, encoding="utf-8", newline="\n")
     with pytest.raises(ConfigError, match="with different sources"):
@@ -761,12 +750,11 @@ def test_without_pin_agrees_with_the_source_parser() -> None:
 def test_install_collides_with_a_headerless_marked_file(tmp_path: Path) -> None:
     root = git_repo(tmp_path / "repo")
     target = tmp_path / "installed.toml"
-    target.write_text(
-        f'{installer.MARKER}.\n\n[skillsets."alpha"]\ntitle = "Hand written"\n',
-        encoding="utf-8",
-        newline="\n",
-    )
-    with pytest.raises(ConfigError, match="does not name the repository it came from and already declares skillset 'alpha'"):
+    installer.install(str(root), to=target)
+    lines = target.read_text(encoding="utf-8").splitlines()
+    lines[0] = f"{installer.MARKER}."
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    with pytest.raises(ConfigError, match="does not name the repository it came from and already declares skillset"):
         installer.install(str(root), to=target)
 
 
@@ -845,7 +833,8 @@ def test_installable_refuses_what_install_would(tmp_path: Path) -> None:
 def test_describe_counts_and_reports_unresolved(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
     lines = installer.describe(probe, cache_root=tmp_path / "cache")
-    assert lines[0].startswith("alpha — Alpha Writer (1 group(s), source 'acme/lib/skills/base' is not synced")
+    alpha = next(line for line in lines if line.startswith("alpha — Alpha Writer"))
+    assert "(2 skillset(s), source 'acme/lib/skills/base' is not synced" in alpha
     local = probe_of(tmp_path, CONFIG.replace('"acme/lib/skills/base"', '"skills"'))
     skill = local.root / "skills" / "alpha"
     skill.mkdir(parents=True, exist_ok=True)
@@ -853,9 +842,12 @@ def test_describe_counts_and_reports_unresolved(tmp_path: Path) -> None:
     assert "1 skills" in installer.describe(local, cache_root=tmp_path / "cache")[0]
 
 
-def round_trip(
-    tmp_path: Path, probe: installer.Probe, selected: tuple[Skillset, ...], *, namespace: str | None = None
-) -> Config:
+def declared(probe: installer.Probe) -> tuple[Skillset, ...]:
+    """Every skillset the probe's configuration declares, in declaration order."""
+    return tuple(probe.config.skillsets.values())
+
+
+def round_trip(tmp_path: Path, probe: installer.Probe, selected: tuple[Skillset, ...], *, namespace: str | None = None) -> Config:
     """Render, write, and re-read — the contract every install fixture must keep."""
     text = installer.render(probe, selected, pin="commit", namespace=namespace)
     written = tmp_path / f"installed-{namespace or 'plain'}.toml"
@@ -892,15 +884,6 @@ def git_repo(root: Path, *, remote: str | None = "https://github.com/acme/lib.gi
     return root
 
 
-def commit(repo: porcelain.Repo) -> None:
-    porcelain.commit(
-        repo,
-        message=b"initial",
-        author=b"Test <test@example.com>",
-        committer=b"Test <test@example.com>",
-    )
-
-
 def configure_origin(repo: porcelain.Repo, remote: str) -> None:
     config = repo.get_config()
     config.set((b"remote", b"origin"), b"url", remote.encode())
@@ -921,4 +904,13 @@ def probe_of(tmp_path: Path, text: str = CONFIG, *, url: str | None = "https://g
         commit="abc123",
         config_files=(file,),
         config=load_config([file]),
+    )
+
+
+def commit(repo: porcelain.Repo) -> None:
+    porcelain.commit(
+        repo,
+        message=b"initial",
+        author=b"Test <test@example.com>",
+        committer=b"Test <test@example.com>",
     )

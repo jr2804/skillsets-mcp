@@ -1,4 +1,4 @@
-"""Load the mise-style configuration hierarchy of groups and skillsets."""
+"""Load the mise-style configuration hierarchy of skillsets."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from config_hierarchy import Hierarchy, HierarchyError, SingleEntry, TableEntry, load
+from config_hierarchy import Hierarchy, HierarchyError, TableEntry, load
 
 from skillsets_mcp.errors import ConfigError
 from skillsets_mcp.sources import SkillSource, parse_source
@@ -23,27 +23,36 @@ HIERARCHY = Hierarchy.for_app(
     use_xdg=False,
 )
 
-
-@dataclass(frozen=True)
-class Group:
-    """A named collection of skills: its own sources plus referenced groups."""
-
-    name: str
-    sources: tuple[SkillSource, ...]
-    groups: tuple[str, ...] = ()
-    #: The directory of the file that declared the group; relative local sources
-    #: resolve against it, never against the working directory.
-    base: Path | None = None
+#: The keys one ``[skillsets.<name>]`` table may carry.
+KEYS = frozenset({"sources", "include", "title", "description"})
 
 
 @dataclass(frozen=True)
 class Skillset:
-    """The set of groups one server serves; the closest definition wins."""
+    """A named set of skills: the sources it declares plus the skillsets it includes.
+
+    A skillset resolves to a duplicate-free set of skills — a name provided twice is
+    an error, never a silent shadow. ``title`` and ``description`` only matter
+    when the skillset is the one a server serves.
+    """
 
     name: str
-    title: str
-    description: str
-    groups: tuple[str, ...] | None
+    sources: tuple[SkillSource, ...]
+    include: tuple[str, ...] = ()
+    title: str = ""
+    description: str = ""
+    #: The directory of the file that declared the skillset; relative local sources
+    #: resolve against it, never against the working directory.
+    base: Path | None = None
+    #: The file that declared the winning definition.
+    path: Path | None = None
+
+
+@dataclass(frozen=True)
+class Shadowed:
+    """A definition a closer file replaced; it is never parsed further and resolves to nothing."""
+
+    name: str
     path: Path
 
 
@@ -51,28 +60,29 @@ class Skillset:
 class Config:
     """Everything loaded from the configuration files."""
 
-    groups: Mapping[str, Group]
-    skillsets: tuple[Skillset, ...]
+    skillsets: Mapping[str, Skillset]
     files: tuple[Path, ...]
-    overridden: tuple[Skillset, ...] = ()
-
-    def select(self, name: str | None = None) -> Skillset:
-        """The skillset to serve: ``name``, or the only declared one."""
-        if name is not None:
-            for skillset in self.skillsets:
-                if skillset.name == name:
-                    return skillset
-            declared = ", ".join(skillset.name for skillset in self.skillsets) or "none"
-            raise ConfigError(f"unknown skillset {name!r} — declared: {declared}")
-        if len(self.skillsets) == 1:
-            return self.skillsets[0]
-        declared = ", ".join(skillset.name for skillset in self.skillsets)
-        raise ConfigError(f"several skillsets declared ({declared}) — pass --skillset")
+    #: Definitions a closer file shadowed; inert, and reported by ``check``.
+    shadowed: tuple[Shadowed, ...] = ()
 
     @property
-    def skillset(self) -> Skillset:
-        """The skillset a server serves when none is named."""
-        return self.select()
+    def roots(self) -> tuple[str, ...]:
+        """The skillsets nothing includes — the ones a server can default to."""
+        included = {child for skillset in self.skillsets.values() for child in skillset.include}
+        return tuple(sorted(name for name in self.skillsets if name not in included))
+
+    def select(self, name: str | None = None) -> Skillset:
+        """The skillset to serve: ``name``, or the only one nothing includes."""
+        if name is not None:
+            skillset = self.skillsets.get(name)
+            if skillset is None:
+                declared = ", ".join(sorted(self.skillsets)) or "none"
+                raise ConfigError(f"unknown skillset {name!r} — declared: {declared}")
+            return skillset
+        roots = self.roots
+        if len(roots) == 1:
+            return self.skillsets[roots[0]]
+        raise ConfigError(f"several skillsets can be served ({', '.join(roots)}) — pass --skillset")
 
 
 def config_paths(
@@ -117,43 +127,23 @@ def discover_config(cwd: Path, home: Path) -> list[Path]:
 
 
 def load_config(paths: Sequence[Path]) -> Config:
-    """Read every file, merging groups and rejecting duplicate definitions."""
+    """Read every file; the closest definition of a skillset wins."""
     try:
         merged = load(paths)
-        entries, duplicates = merged.tables("groups")
-        named, named_overridden = merged.tables("skillsets")
-        selected, overridden = merged.single("skillset")
+        entries, overridden = merged.tables("skillsets")
     except HierarchyError as exc:
         raise ConfigError(str(exc)) from exc
     for config in merged.files:
-        _no_unknown(config.data, {"groups", "skillset", "skillsets"}, str(config.path))
-    if duplicates:
-        duplicate = duplicates[0]
-        raise ConfigError(f"group {duplicate.name!r} is defined twice: {duplicate.kept.path} and {duplicate.dropped.path}")
-    groups = {name: _group(entry) for name, entry in entries.items()}
-    _validate_group_graph(groups)
-    declared: list[Skillset] = []
-    if selected is not None:
-        declared.append(_skillset(selected))
-    declared.extend(_named_skillset(name, named[name]) for name in sorted(named))
-    if not declared:
+        _no_unknown(config.data, {"skillsets"}, str(config.path))
+    skillsets = {name: _skillset(name, entry) for name, entry in entries.items()}
+    if not skillsets:
         where = ", ".join(str(path) for path in paths)
-        raise ConfigError(f"no [skillset] or [skillsets.<name>] defined in {where}")
-    seen: dict[str, Skillset] = {}
-    for skillset in declared:
-        kept = seen.get(skillset.name)
-        if kept is not None:
-            raise ConfigError(f"skillset {skillset.name!r} is declared twice: {kept.path} and {skillset.path}")
-        seen[skillset.name] = skillset
-    dropped = [_skillset(entry) for entry in overridden]
-    dropped.extend(_named_skillset(duplicate.name, duplicate.dropped) for duplicate in named_overridden)
-    for skillset in (*declared, *dropped):
-        _validate_groups(skillset, groups)
+        raise ConfigError(f"no [skillsets.<name>] defined in {where}")
+    _validate_graph(skillsets)
     return Config(
-        groups=groups,
-        skillsets=tuple(declared),
+        skillsets=skillsets,
         files=tuple(config.path for config in merged.files),
-        overridden=tuple(dropped),
+        shadowed=tuple(Shadowed(name=duplicate.name, path=duplicate.dropped.path) for duplicate in overridden),
     )
 
 
@@ -164,14 +154,22 @@ def _entries(option: Sequence[Path] | None) -> list[Path]:
     return [Path(part).expanduser() for part in raw.split(os.pathsep) if part]
 
 
-def _group(entry: TableEntry) -> Group:
-    where = f"{entry.path}: group {entry.name!r}"
-    _no_unknown(entry.body, {"sources", "groups"}, where)
+def _skillset(name: str, entry: TableEntry) -> Skillset:
+    where = f"{entry.path}: skillset {name!r}"
+    _no_unknown(entry.body, KEYS, where)
     sources = _sources(entry.body, where)
-    groups = _string_list(entry.body, "groups", where) if "groups" in entry.body else ()
-    if not sources and not groups:
-        raise ConfigError(f"{where}: needs 'sources', 'groups', or both")
-    return Group(name=entry.name, sources=sources, groups=groups, base=entry.path.parent)
+    include = _string_list(entry.body, "include", where) if "include" in entry.body else ()
+    if not sources and not include:
+        raise ConfigError(f"{where}: needs 'sources', 'include', or both")
+    return Skillset(
+        name=name,
+        sources=sources,
+        include=include,
+        title=_optional_string(entry.body, "title", where),
+        description=_optional_string(entry.body, "description", where),
+        base=entry.path.parent,
+        path=entry.path,
+    )
 
 
 def _sources(body: Mapping[str, Any], where: str) -> tuple[SkillSource, ...]:
@@ -183,66 +181,29 @@ def _sources(body: Mapping[str, Any], where: str) -> tuple[SkillSource, ...]:
     return tuple(parse_source(item, where=where) for item in raw)
 
 
-def _skillset(entry: SingleEntry) -> Skillset:
-    where = f"{entry.path}: [skillset]"
-    _no_unknown(entry.body, {"name", "title", "description", "groups"}, where)
-    name = _optional_string(entry.body, "name", where) or entry.path.stem
-    return Skillset(
-        name=name,
-        title=_optional_string(entry.body, "title", where) or name,
-        description=_optional_string(entry.body, "description", where) or "",
-        groups=_string_list(entry.body, "groups", where) if "groups" in entry.body else None,
-        path=entry.path,
-    )
-
-
-def _named_skillset(name: str, entry: TableEntry) -> Skillset:
-    where = f"{entry.path}: [skillsets.{name}]"
-    _no_unknown(entry.body, {"title", "description", "groups"}, where)
-    return Skillset(
-        name=name,
-        title=_optional_string(entry.body, "title", where) or name,
-        description=_optional_string(entry.body, "description", where) or "",
-        groups=_string_list(entry.body, "groups", where) if "groups" in entry.body else None,
-        path=entry.path,
-    )
-
-
-def _validate_groups(skillset: Skillset, groups: Mapping[str, Group]) -> None:
-    if skillset.groups is None:
-        return
-    unknown = [name for name in skillset.groups if name not in groups]
-    if unknown:
-        known = ", ".join(sorted(groups)) or "none"
-        raise ConfigError(f"skillset {skillset.name!r} names unknown group(s) {', '.join(unknown)} — known: {known}")
-    for index, name in enumerate(skillset.groups):
-        if name in skillset.groups[:index]:
-            raise ConfigError(f"skillset {skillset.name!r} names group {name!r} twice")
-
-
-def _validate_group_graph(groups: Mapping[str, Group]) -> None:
-    """Reject unknown references, duplicates in one list, and cycles."""
-    for group in groups.values():
-        unknown = [name for name in group.groups if name not in groups]
+def _validate_graph(skillsets: Mapping[str, Skillset]) -> None:
+    """Reject unknown includes, the same include twice in one list, and cycles."""
+    for skillset in skillsets.values():
+        unknown = [name for name in skillset.include if name not in skillsets]
         if unknown:
-            known = ", ".join(sorted(groups)) or "none"
-            raise ConfigError(f"group {group.name!r} names unknown group(s) {', '.join(unknown)} — known: {known}")
-        for index, name in enumerate(group.groups):
-            if name in group.groups[:index]:
-                raise ConfigError(f"group {group.name!r} names group {name!r} twice")
-    for name in groups:
-        _check_cycle(groups, name, ())
+            known = ", ".join(sorted(skillsets)) or "none"
+            raise ConfigError(f"skillset {skillset.name!r} includes unknown skillset(s) {', '.join(unknown)} — known: {known}")
+        for index, name in enumerate(skillset.include):
+            if name in skillset.include[:index]:
+                raise ConfigError(f"skillset {skillset.name!r} includes {name!r} twice")
+    for name in skillsets:
+        _check_cycle(skillsets, name, ())
 
 
-def _check_cycle(groups: Mapping[str, Group], name: str, path: tuple[str, ...]) -> None:
+def _check_cycle(skillsets: Mapping[str, Skillset], name: str, path: tuple[str, ...]) -> None:
     if name in path:
         cycle = (*path[path.index(name) :], name)
-        raise ConfigError(f"groups form a cycle: {' -> '.join(cycle)}")
-    for child in groups[name].groups:
-        _check_cycle(groups, child, (*path, name))
+        raise ConfigError(f"skillsets form a cycle: {' -> '.join(cycle)}")
+    for child in skillsets[name].include:
+        _check_cycle(skillsets, child, (*path, name))
 
 
-def _no_unknown(data: Mapping[str, Any], allowed: set[str], where: str) -> None:
+def _no_unknown(data: Mapping[str, Any], allowed: set[str] | frozenset[str], where: str) -> None:
     unknown = set(data) - allowed
     if unknown:
         raise ConfigError(f"{where}: unknown key(s): {', '.join(sorted(unknown))} — expected: {', '.join(sorted(allowed))}")

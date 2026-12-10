@@ -10,10 +10,10 @@ Configuration uses `config-hierarchy`'s mise-style layout for the application na
 `skillsets`: project `skillsets.toml` / `.skillsets.toml` / `.config/skillsets/*`, then
 `~/.config/skillsets/*`, with local `config.toml` variants read first and `conf.d`
 fragments in reverse alphabetical order. The package owns the file names and the
-write targets. Every file merges into one pool of **groups** (named collections of git or
-local sources, optionally referencing other groups); the closest skillset table
-(`[skillset]`, or `[skillsets.<name>]` chosen with `--skillset`) selects groups from
-that pool and names what the server offers. `sync` fetches git sources
+write targets. Every file merges into one set of **skillsets** (`[skillsets.<name>]`:
+git or local sources, optionally including other skillsets); the closest definition of
+a name wins, and `--skillset` picks the one a server offers when several can be
+served. `sync` fetches git sources
 into a cache and `serve` runs one MCP server for the discovered skillset. Works with
 any agent-skills repository; the reference configurations are
 `examples/{basic,composed}.toml`. Skill
@@ -33,7 +33,7 @@ mise all        # test → lint → spell → format → format-md → docs
 
 uv run skillsets-mcp sync --config examples/basic.toml   # fetch the git sources
 uv run skillsets-mcp catalog --config examples/basic.toml  # list the skills
-uv run skillsets-mcp check --config examples/basic.toml  # validate every group
+uv run skillsets-mcp check --config examples/basic.toml  # validate every skillset
 uv run skillsets-mcp install --list jr2804/sdo-skills  # inspect a repository
 ```
 
@@ -45,8 +45,8 @@ uv run skillsets-mcp install --list jr2804/sdo-skills  # inspect a repository
 | `.agents/POLICIES.md` | Boundaries, priorities, verification |
 | `.agents/FILES.md` | Source-of-truth locations for this package |
 | `.agents/HISTORY.md` | Past decisions and rationale |
-| `examples/basic.toml` | Reference groups and skillset |
-| `src/skillsets_mcp/config.py` | Groups/skillset interpretation over `config_hierarchy` |
+| `examples/basic.toml` | Reference skillsets |
+| `src/skillsets_mcp/config.py` | Skillset tables over `config_hierarchy` |
 | `src/skillsets_mcp/sources.py` | Source syntax |
 | `src/skillsets_mcp/git.py` | dulwich wrappers — no git executable |
 | `src/skillsets_mcp/install.py` | Repository probing and configuration rendering |
@@ -68,7 +68,7 @@ uv run skillsets-mcp install --list jr2804/sdo-skills  # inspect a repository
 | ------- | ------- |
 | `serve` | Run the MCP server for the configured skillset (`--config`, `--cache`, `--transport`, `--host`, `--port`) |
 | `catalog` | List the skills the configured skillset resolves to |
-| `check` | Validate every group, report missing sources, duplicate/circular references and overridden skillsets |
+| `check` | Validate every skillset, report missing sources, duplicate skills, broken `include` lists and shadowed skillsets |
 | `sync` | Fetch every git source into the cache and write `skills.lock.toml` |
 | `install` | Probe a repository, render a pinned configuration and write it to `conf.d` (`--list`, `--skillset`, `--to`, `--pin`, `--ref`, `--force`) |
 

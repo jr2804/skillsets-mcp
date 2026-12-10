@@ -34,8 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from skillsets_mcp import git
-from skillsets_mcp.catalog import expand_groups, resolve_skillset
-from skillsets_mcp.config import Config, Group, Skillset, load_config
+from skillsets_mcp.catalog import expand_skillsets, resolve_skillset
+from skillsets_mcp.config import Config, Skillset, load_config
 from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError
 from skillsets_mcp.sources import GitSource, LocalSource, SkillSource, parse_source
 
@@ -56,8 +56,8 @@ _NAMESPACE = re.compile(r"^[A-Za-z0-9._-]+$")
 _LOCAL_URL = re.compile(r"^file://", re.IGNORECASE)
 #: A quoted string in a rendered file; source locators are the ones carrying `@` or `/`.
 _QUOTED = re.compile(r'"([^"\n]*)"')
-#: A rendered table: its ``(kind, name)`` identity plus the lines that declare it.
-Block = tuple[tuple[str, str], list[str]]
+#: A rendered table: its name plus the lines that declare it.
+Block = tuple[str, list[str]]
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,7 @@ def install(
 
     The target is the single file ``~/.config/skillsets/conf.d/<owner>-<repo>.toml``
     (or ``to``), and a marked file is APPEND-MERGED, never re-rendered wholesale: it
-    keeps every ``[groups.*]`` and ``[skillsets.*]`` table it already declares, hand
+    keeps every ``[skillsets.*]`` table it already declares, hand
     edits included, and only the tables the new selection adds are appended. Two
     ``install --skillset`` runs therefore accumulate instead of replacing each other.
     A table the file already declares is skipped only when the file's marker names the
@@ -114,10 +114,10 @@ def install(
     configuration stable. ``--pin tag`` records a readable but movable pin, ``--pin
     none`` a floating one.
 
-    ``namespace`` renames what is written — ``<namespace>-<group>`` for groups and
-    ``<namespace>-<name>`` for skillsets — while the pinned locators keep naming the
-    repository they really come from. A namespaced install is therefore a distinct set
-    of tables, so it is added next to an unprefixed one instead of replacing it.
+    ``namespace`` replaces the ``<owner>-<repo>-`` prefix every written name carries,
+    while the pinned locators keep naming the repository they really come from. A
+    namespaced install is therefore a distinct set of tables, so it is added next to
+    an unprefixed one instead of replacing it.
 
     The fourth element says whether an existing same-repository file had its pins moved
     to the checkout just read, so a moved checkout is visible instead of "unchanged".
@@ -127,9 +127,7 @@ def install(
         # owner ``file`` / ``tmp``/..., so every source inside it is rendered as an
         # ``owner/repo`` locator for a repository that does not exist and the written file
         # cannot be resolved. The directory form keeps those sources as local paths.
-        raise ConfigError(
-            f"install needs a repository, not the local path {repo!r} — pass the directory itself"
-        )
+        raise ConfigError(f"install needs a repository, not the local path {repo!r} — pass the directory itself")
     found = probe(repo, ref=ref)
     try:
         return _install_into(found, to=to, pin=pin, ref=ref, force=force, skillset=skillset, namespace=namespace)
@@ -153,11 +151,11 @@ def _install_into(
     an existing file kept its tables while its pin was replaced.
     """
     checked = _namespace(namespace)
-    selected = (found.config.select(skillset),) if skillset is not None else found.config.skillsets
-    names = tuple(_skillset_name(item.name, checked) for item in selected)
+    selected = (found.config.select(skillset),) if skillset is not None else tuple(found.config.skillsets.values())
     target = _target(found, to)
     pinned = _pin(found, pin=pin, ref=ref)
     blocks = _blocks(found, selected, pinned=pinned, namespace=checked)
+    names = tuple(name for name, _ in blocks)
     text = _join(_header(found, pinned, mode=pin), blocks)
     if target.exists():
         existing = target.read_text(encoding="utf-8")
@@ -214,16 +212,6 @@ def probe(repo: str, *, ref: str | None = None) -> Probe:
         raise
 
 
-def installable(found: Probe) -> None:
-    """Raise when ``install`` would refuse the repository, without writing anything.
-
-    Listing a repository that ``install`` rejects — an escaping local source, a
-    ``file://`` URL — would report it as usable, so both ``install --list`` forms
-    render the tables first and fail here instead.
-    """
-    _blocks(found, found.config.skillsets, pinned=None)
-
-
 def describe(found: Probe, *, cache_root: Path) -> list[str]:
     """One line per declared skillset, for ``install --list``.
 
@@ -237,17 +225,28 @@ def describe(found: Probe, *, cache_root: Path) -> list[str]:
     try:
         installable(found)
         with chdir(found.root):
-            for item in found.config.skillsets:
-                groups = expand_groups(found.config.groups, item.groups or tuple(found.config.groups))
+            for item in found.config.skillsets.values():
+                title = item.title or item.name
+                expanded = expand_skillsets(found.config.skillsets, [item.name])
                 try:
                     count = f"{len(resolve_skillset(found.config, cache_root, item.name).skills)} skills"
                 except SkillsetsError as exc:
-                    lines.append(f"{item.name} — {item.title} ({len(groups)} group(s), {exc})")
+                    lines.append(f"{item.name} — {title} ({len(expanded)} skillset(s), {exc})")
                     continue
-                lines.append(f"{item.name} — {item.title} ({count}, {len(groups)} group(s))")
+                lines.append(f"{item.name} — {title} ({count}, {len(expanded)} skillset(s))")
     finally:
         _discard(found)
     return lines
+
+
+def installable(found: Probe) -> None:
+    """Raise when ``install`` would refuse the repository, without writing anything.
+
+    Listing a repository that ``install`` rejects — an escaping local source, a
+    ``file://`` URL — would report it as usable, so both ``install --list`` forms
+    render the tables first and fail here instead.
+    """
+    _blocks(found, tuple(found.config.skillsets.values()), pinned=None)
 
 
 def render(
@@ -260,8 +259,8 @@ def render(
 ) -> str:
     """Render the selected skillsets as one self-contained TOML file.
 
-    ``namespace`` prefixes the group names and the skillset names it writes; the
-    pinned locators still name ``found``'s repository, so they stay truthful.
+    ``namespace`` replaces the ``<owner>-<repo>-`` prefix every written name carries;
+    the pinned locators still name ``found``'s repository, so they stay truthful.
     """
     pinned = _pin(found, pin=pin, ref=ref)
     checked = _namespace(namespace)
@@ -269,17 +268,12 @@ def render(
 
 
 def _namespace(namespace: str | None) -> str | None:
-    """Validate ``namespace``: it becomes a TOML key and a group-name prefix."""
+    """Validate ``namespace``: it becomes a TOML key and the prefix of every written name."""
     if namespace is None:
         return None
     if not _NAMESPACE.match(namespace):
         raise CatalogError(f"invalid namespace {namespace!r} — use a non-empty name of letters, digits, '.', '_' or '-'")
     return namespace
-
-
-def _skillset_name(name: str, namespace: str | None) -> str:
-    """The skillset table name an install writes."""
-    return f"{namespace}-{name}" if namespace else name
 
 
 def _header(found: Probe, pinned: str | None, *, mode: str) -> list[str]:
@@ -300,23 +294,16 @@ def _blocks(
     pinned: str | None,
     namespace: str | None = None,
 ) -> list[Block]:
-    """Every table the selection needs, groups first and each group exactly once."""
+    """Every table the selection needs: the closure of each selected skillset, each once."""
     prefix = _prefix(found, namespace)
-    ordered: list[Group] = []
+    ordered: list[Skillset] = []
     seen: set[str] = set()
     for item in selected:
-        for group in expand_groups(found.config.groups, item.groups or tuple(found.config.groups)):
-            if group.name not in seen:
-                seen.add(group.name)
-                ordered.append(group)
-    blocks: list[Block] = [
-        (("group", prefix + group.name), _render_group(group, prefix=prefix, found=found, pin=pinned)) for group in ordered
-    ]
-    blocks.extend(
-        (("skillset", _skillset_name(item.name, namespace)), _render_skillset(item, prefix=prefix, namespace=namespace))
-        for item in selected
-    )
-    return blocks
+        for skillset in expand_skillsets(found.config.skillsets, [item.name]):
+            if skillset.name not in seen:
+                seen.add(skillset.name)
+                ordered.append(skillset)
+    return [(prefix + item.name, _render_skillset(item, prefix=prefix, found=found, pin=pinned)) for item in ordered]
 
 
 def _join(header: list[str], blocks: list[Block]) -> str:
@@ -331,29 +318,26 @@ def _merged(existing: str, blocks: list[Block], *, target: Path, found: Probe) -
 
     A key the file already carries is skipped, which is what makes appending a second
     skillset idempotent and what keeps hand edits — a retitled skillset stays retitled.
-    That skip is only safe while the file still says what this repository says: a group
+    That skip is only safe while the file still says what this repository says: a skillset
     whose sources were changed would be kept while the header claimed a pin those sources
-    do not back, so such a table is refused instead (§4 of issue #1). A file written by
-    another repository is refused too, whether or not it has anything to append.
+    do not back, so such a table is refused instead. A file written by another repository
+    is refused too, whether or not it has anything to append.
     """
     declared = _declared(existing, target=target)
-    reused = [key for key, body in blocks if key in declared and _diverged(existing, key, body, target=target)]
+    reused = [name for name, body in blocks if name in declared and _diverged(existing, name, body, target=target)]
     if reused:
-        kind, name = reused[0]
         raise ConfigError(
-            f"{target} already declares {kind} {name!r} with different sources — "
+            f"{target} already declares skillset {reused[0]!r} with different sources — "
             "install with --namespace <name> to keep both, or --force to replace the file",
         )
     owner = _owner(existing)
-    kept = [key for key, _ in blocks if key in declared]
+    kept = [name for name, _ in blocks if name in declared]
     if kept and owner != found.label:
-        kind, name = kept[0]
         origin = f"was installed from {owner!r}, which" if owner else "does not name the repository it came from and"
         raise ConfigError(
-            f"{target} {origin} already declares {kind} {name!r} — "
-            "install with --namespace <name> to keep both, or --force to replace the file"
+            f"{target} {origin} already declares skillset {kept[0]!r} — install with --namespace <name> to keep both, or --force to replace the file"
         )
-    additions = [body for key, body in blocks if key not in declared]
+    additions = [body for name, body in blocks if name not in declared]
     if not additions:
         return existing
     lines = existing.splitlines()
@@ -363,22 +347,6 @@ def _merged(existing: str, blocks: list[Block], *, target: Path, found: Probe) -
     while lines and not lines[-1].strip():
         lines.pop()
     return "\n".join(lines) + "\n"
-
-
-def _pins(text: str) -> tuple[tuple[str, str], ...]:
-    """The ``(locator, pin)`` pairs a rendered or installed file names, in file order."""
-    pairs = (quoted.rsplit("@", 1) for quoted in _QUOTED.findall(text) if "@" in quoted)
-    return tuple((locator, pin) for locator, pin in pairs if not _is_group_reference(locator))
-
-
-def _locators(text: str) -> tuple[str, ...]:
-    """Every quote in ``text`` that names a source location rather than a group or a name."""
-    return tuple(quoted for quoted in _QUOTED.findall(text) if not _is_group_reference(quoted))
-
-
-def _is_group_reference(value: str) -> bool:
-    """Whether a quoted value is a group, skillset or ref name rather than a source."""
-    return "@" not in value and "/" not in value
 
 
 def _repin(existing: str, fresh: str) -> tuple[str, bool]:
@@ -412,6 +380,22 @@ def _repin(existing: str, fresh: str) -> tuple[str, bool]:
     return "\n".join(lines) + "\n", moved
 
 
+def _pins(text: str) -> tuple[tuple[str, str], ...]:
+    """The ``(locator, pin)`` pairs a rendered or installed file names, in file order."""
+    pairs = (quoted.rsplit("@", 1) for quoted in _QUOTED.findall(text) if "@" in quoted)
+    return tuple((locator, pin) for locator, pin in pairs if not _is_reference(locator))
+
+
+def _locators(text: str) -> tuple[str, ...]:
+    """Every quote in ``text`` that names a source location rather than a skillset or a name."""
+    return tuple(quoted for quoted in _QUOTED.findall(text) if not _is_reference(quoted))
+
+
+def _is_reference(value: str) -> bool:
+    """Whether a quoted value is a skillset or ref name rather than a source."""
+    return "@" not in value and "/" not in value
+
+
 def _owner(text: str) -> str | None:
     """The repository label an installed file names in its first line, if any."""
     first = text.splitlines()[0] if text else ""
@@ -419,46 +403,35 @@ def _owner(text: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _diverged(existing: str, key: tuple[str, str], body: list[str], *, target: Path) -> bool:
-    """Whether a group already in ``existing`` names different sources than the fresh render.
+def _diverged(existing: str, name: str, body: list[str], *, target: Path) -> bool:
+    """Whether a skillset already in ``existing`` names different sources than the fresh render.
 
-    Only groups are compared, and only by pin-stripped locator and child list: a pin that
-    moved is what :func:`_repin` fixes, and a hand-retitled skillset is an edit to keep.
-    A group whose sources point somewhere else is the silent override §4 of issue #1
-    forbids — the file would keep a header pinning a commit those sources do not come from.
+    Compared by pin-stripped locator and include list only: a pin that moved is what
+    :func:`_repin` fixes, and a hand-retitled skillset is an edit to keep. A skillset
+    whose sources point somewhere else would leave the file keeping a header pinning a
+    commit those sources do not come from, so it is refused instead.
     """
-    kind, name = key
-    if kind != "group":
-        return False
-    current = _table(existing, "groups", name, target=target)
-    rendered: dict[str, object] = _table("\n".join(body), "groups", name, target=target)
+    current = _table(existing, name, target=target)
+    rendered: dict[str, object] = _table("\n".join(body), name, target=target)
     return _locators_of(current) != _locators_of(rendered) or _children_of(current) != _children_of(rendered)
 
 
-def _children_of(group: dict[str, object]) -> tuple[str, ...]:
-    """A group's ``groups`` list as a tuple, empty when it names no children."""
-    children = group.get("groups")
+def _children_of(skillset: dict[str, object]) -> tuple[str, ...]:
+    """A skillset's ``include`` list as a tuple, empty when it names no children."""
+    children = skillset.get("include")
     return tuple(str(child) for child in children) if isinstance(children, list) else ()
 
 
-def _table(text: str, section: str, name: str, *, target: Path) -> dict[str, object]:
-    """The ``[<section>."<name>"]`` table of an installed file, or an empty one."""
-    found = _parsed(text, target=target).get(section)
+def _table(text: str, name: str, *, target: Path) -> dict[str, object]:
+    """The ``[skillsets."<name>"]`` table of an installed file, or an empty one."""
+    found = _parsed(text, target=target).get("skillsets")
     table = found.get(name) if isinstance(found, dict) else None
     return table if isinstance(table, dict) else {}
 
 
-def _parsed(text: str, *, target: Path) -> dict[str, object]:
-    """An installed file parsed, with the one error a hand-broken file can raise."""
-    try:
-        return tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        raise ConfigError(f"{target} is not valid TOML — pass --force to replace it: {exc}") from exc
-
-
-def _locators_of(group: dict[str, object]) -> set[str]:
-    """A group's source locators, ignoring the pin each one was written at."""
-    sources = group.get("sources")
+def _locators_of(skillset: dict[str, object]) -> set[str]:
+    """A skillset's source locators, ignoring the pin each one was written at."""
+    sources = skillset.get("sources")
     entries = sources if isinstance(sources, list) else []
     return {_without_pin(str(entry)) for entry in entries}
 
@@ -469,17 +442,18 @@ def _without_pin(entry: str) -> str:
     return head if tail and "/" not in tail else entry
 
 
-def _declared(text: str, *, target: Path) -> set[tuple[str, str]]:
-    """The ``(kind, name)`` identities an existing installed file already carries."""
-    data = _parsed(text, target=target)
-    groups = data.get("groups")
-    skillsets = data.get("skillsets")
-    declared: set[tuple[str, str]] = set()
-    if isinstance(groups, dict):
-        declared.update(("group", str(name)) for name in groups)
-    if isinstance(skillsets, dict):
-        declared.update(("skillset", str(name)) for name in skillsets)
-    return declared
+def _declared(text: str, *, target: Path) -> set[str]:
+    """The skillset names an existing installed file already carries."""
+    skillsets = _parsed(text, target=target).get("skillsets")
+    return {str(name) for name in skillsets} if isinstance(skillsets, dict) else set()
+
+
+def _parsed(text: str, *, target: Path) -> dict[str, object]:
+    """An installed file parsed, with the one error a hand-broken file can raise."""
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"{target} is not valid TOML — pass --force to replace it: {exc}") from exc
 
 
 def _load(
@@ -534,33 +508,6 @@ def _glob(root: Path, pattern: str) -> tuple[Path, ...]:
     return tuple(path for path in sorted(root.glob(pattern)) if not _is_local(path))
 
 
-def _is_local(path: Path) -> bool:
-    """Whether a file is one of the hierarchy's machine-local variants.
-
-    A shared `name.toml` is outranked by `name.local.toml`, `.name.toml` and
-    `.name.local.toml`. Those are one machine's edits: installing them would publish
-    somebody's overrides, and probing them next to the shared file would report the same
-    group twice.
-    """
-    return path.name.startswith(".") or path.name.endswith(".local.toml")
-
-
-def _contained(pyproject: Path, root: Path, files: tuple[Path, ...]) -> None:
-    """Refuse a `configs` entry that leaves the repository.
-
-    The probe reads what a repository advertises, so an entry like `../elsewhere.toml`
-    would make the tool read a file the checkout does not own. Sources are checked the
-    same way when they are rendered; this is the earlier, cheaper check.
-    """
-    base = root.resolve()
-    for path in files:
-        if not path.resolve().is_relative_to(base):
-            raise ConfigError(
-                f"{pyproject}: [tool.skillsets] names {path} outside the repository — "
-                "an installable configuration may only use paths inside it",
-            )
-
-
 def _pyproject_configs(root: Path) -> tuple[Path, ...]:
     pyproject = root / "pyproject.toml"
     if not pyproject.is_file():
@@ -593,29 +540,45 @@ def _pyproject_configs(root: Path) -> tuple[Path, ...]:
     return files
 
 
-def _render_group(group: Group, *, prefix: str, found: Probe, pin: str | None) -> list[str]:
-    name = prefix + group.name
-    sources = ", ".join(_render_source(source, found=found, pin=pin, base=group.base) for source in group.sources)
-    children = ", ".join(json.dumps(prefix + child) for child in group.groups)
-    body = [f"[groups.{json.dumps(name)}]"]
-    if sources:
-        body.append(f"sources = [{sources}]")
-    if children:
-        body.append(f"groups = [{children}]")
-    body.append("")
-    return body
+def _is_local(path: Path) -> bool:
+    """Whether a file is one of the hierarchy's machine-local variants.
+
+    A shared `name.toml` is outranked by `name.local.toml`, `.name.toml` and
+    `.name.local.toml`. Those are one machine's edits: installing them would publish
+    somebody's overrides, and probing them next to the shared file would report the same
+    skillset twice.
+    """
+    return path.name.startswith(".") or path.name.endswith(".local.toml")
 
 
-def _render_skillset(item: Skillset, *, prefix: str, namespace: str | None = None) -> list[str]:
-    body = [f"[skillsets.{json.dumps(_skillset_name(item.name, namespace))}]"]
-    body.append(f"title = {json.dumps(item.title)}")
+def _contained(pyproject: Path, root: Path, files: tuple[Path, ...]) -> None:
+    """Refuse a `configs` entry that leaves the repository.
+
+    The probe reads what a repository advertises, so an entry like `../elsewhere.toml`
+    would make the tool read a file the checkout does not own. Sources are checked the
+    same way when they are rendered; this is the earlier, cheaper check.
+    """
+    base = root.resolve()
+    for path in files:
+        if not path.resolve().is_relative_to(base):
+            raise ConfigError(
+                f"{pyproject}: [tool.skillsets] names {path} outside the repository — an installable configuration may only use paths inside it",
+            )
+
+
+def _render_skillset(item: Skillset, *, prefix: str, found: Probe, pin: str | None) -> list[str]:
+    """One ``[skillsets."<prefix><name>"]`` table, with every locator pinned."""
+    body = [f"[skillsets.{json.dumps(prefix + item.name)}]"]
+    if item.title:
+        body.append(f"title = {json.dumps(item.title)}")
     if item.description:
         body.append(f"description = {json.dumps(item.description)}")
-    if item.groups is not None:
-        # A skillset without a 'groups' key means "every group", which is what an
-        # absent selection asks for. Writing `groups = []` would be an empty list and
-        # the configuration rejects that, so absence is the only faithful spelling.
-        body.append("groups = [" + ", ".join(json.dumps(prefix + child) for child in item.groups) + "]")
+    if item.sources:
+        sources = ", ".join(_render_source(source, found=found, pin=pin, base=item.base) for source in item.sources)
+        body.append(f"sources = [{sources}]")
+    if item.include:
+        children = ", ".join(json.dumps(prefix + child) for child in item.include)
+        body.append(f"include = [{children}]")
     body.append("")
     return body
 
@@ -623,10 +586,7 @@ def _render_skillset(item: Skillset, *, prefix: str, namespace: str | None = Non
 def _render_source(source: SkillSource, *, found: Probe, pin: str | None, base: Path | None = None) -> str:
     if isinstance(source, GitSource):
         if _LOCAL_URL.match(source.url):
-            raise ConfigError(
-                f"source {source.locator!r} is a local path, not a repository — "
-                "an installable configuration may only use paths inside it"
-            )
+            raise ConfigError(f"source {source.locator!r} is a local path, not a repository — an installable configuration may only use paths inside it")
         if found.url is not None and _same_repo(source.url, found.url):
             return json.dumps(_locator(found.label, source.subdir, pin))
     if isinstance(source, LocalSource):
@@ -637,9 +597,7 @@ def _render_source(source: SkillSource, *, found: Probe, pin: str | None, base: 
         resolved = source.path if source.path.is_absolute() else (anchor / source.path)
         resolved = resolved.resolve()
         if not resolved.is_relative_to(found.root.resolve()):
-            raise ConfigError(
-                f"source {source.locator!r} is outside the repository — an installable configuration may only use paths inside it"
-            )
+            raise ConfigError(f"source {source.locator!r} is outside the repository — an installable configuration may only use paths inside it")
         if found.url is None:
             # Without a remote there is no owner/repo locator to rewrite this into;
             # the checkout's own absolute path is the only honest pin.
@@ -735,16 +693,6 @@ def _discard(found: Probe) -> None:
         _remove(found.temporary)
 
 
-def _remove(path: Path) -> None:
-    """Delete a checkout, clearing the read-only bit git pack files carry on Windows."""
-
-    def retry(function: Callable[..., object], target: str, _: object) -> None:
-        os.chmod(target, stat.S_IWRITE)
-        function(target)
-
-    shutil.rmtree(path, onexc=retry, ignore_errors=True)
-
-
 def _clone(url: str, ref: str | None) -> Path:
     temporary = Path(tempfile.mkdtemp(prefix="skillsets-install-"))
     root = temporary / "repo"
@@ -754,3 +702,13 @@ def _clone(url: str, ref: str | None) -> Path:
         _remove(temporary)
         raise ConfigError(f"cannot clone {url}: {exc}") from exc
     return root
+
+
+def _remove(path: Path) -> None:
+    """Delete a checkout, clearing the read-only bit git pack files carry on Windows."""
+
+    def retry(function: Callable[..., object], target: str, _: object) -> None:
+        os.chmod(target, stat.S_IWRITE)
+        function(target)
+
+    shutil.rmtree(path, onexc=retry, ignore_errors=True)

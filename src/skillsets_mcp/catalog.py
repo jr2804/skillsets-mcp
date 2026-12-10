@@ -1,4 +1,4 @@
-"""Resolve the sources of the active skillset into the skills it serves."""
+"""Resolve the sources of the served skillset into the skills it offers."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from fastmcp import Skill
 
 from skillsets_mcp.cache import source_dir
-from skillsets_mcp.config import Config, Group, Skillset
+from skillsets_mcp.config import Config, Skillset
 from skillsets_mcp.errors import CatalogError
 from skillsets_mcp.sources import GitSource, LocalSource, SkillSource
 
@@ -22,7 +22,7 @@ MAX_DEPTH = 3
 class SourceReport:
     """What one source produced, or why an optional source was skipped."""
 
-    group: str
+    skillset: str
     source: SkillSource
     root: Path | None
     skills: tuple[Skill, ...] = ()
@@ -39,76 +39,62 @@ class Resolution:
 
 
 def resolve_skillset(config: Config, cache_root: Path, name: str | None = None) -> Resolution:
-    """Resolve one skillset (``name`` or the default), in declaration order."""
+    """Resolve the skillset to serve (``name`` or the default), in expansion order."""
     skillset = config.select(name)
-    names = skillset.groups if skillset.groups is not None else tuple(config.groups)
-    reports = _resolve_groups(config.groups, names, cache_root)
+    reports: list[SourceReport] = []
+    for included in expand_skillsets(config.skillsets, [skillset.name]):
+        reports.extend(resolve_sources(included, cache_root))
     merged = merge_reports(reports)
-    skills = list(merged.values())
-    if not skills:
+    if not merged:
         hint = " — run skillsets-mcp sync" if any(isinstance(report.source, GitSource) for report in reports) else ""
         raise CatalogError(f"skillset {skillset.name!r} resolved to 0 skills{hint}")
-    return Resolution(skillset=skillset, sources=tuple(reports), skills=tuple(skills))
+    return Resolution(skillset=skillset, sources=tuple(reports), skills=tuple(merged.values()))
 
 
-def resolve_group(groups: Mapping[str, Group], name: str, cache_root: Path) -> list[SourceReport]:
-    """Resolve one group, including the groups it references."""
-    return _resolve_groups(groups, [name], cache_root)
-
-
-def _resolve_groups(groups: Mapping[str, Group], names: Sequence[str], cache_root: Path) -> list[SourceReport]:
-    reports: list[SourceReport] = []
-    for group in expand_groups(groups, names):
-        reports.extend(_resolve_sources(group, cache_root))
-    return reports
-
-
-def expand_groups(groups: Mapping[str, Group], names: Sequence[str]) -> list[Group]:
-    """Expand group references: referenced groups first, then the group, each once."""
-    expanded: list[Group] = []
+def expand_skillsets(skillsets: Mapping[str, Skillset], names: Sequence[str]) -> list[Skillset]:
+    """Expand includes: included skillsets first, then the skillset, each once."""
+    expanded: list[Skillset] = []
     seen: set[str] = set()
 
     def visit(name: str) -> None:
         if name in seen:
             return
         seen.add(name)
-        group = groups[name]
-        for child in group.groups:
+        skillset = skillsets[name]
+        for child in skillset.include:
             visit(child)
-        expanded.append(group)
+        expanded.append(skillset)
 
     for name in names:
         visit(name)
     return expanded
 
 
-def _resolve_sources(group: Group, cache_root: Path) -> list[SourceReport]:
-    """Resolve every source of one group, in declaration order."""
+def resolve_sources(skillset: Skillset, cache_root: Path) -> list[SourceReport]:
+    """Resolve the sources one skillset declares itself, in declaration order."""
     reports: list[SourceReport] = []
-    for source in group.sources:
-        root, reason = source_root(source, cache_root, base=group.base)
+    for source in skillset.sources:
+        root, reason = source_root(source, cache_root, base=skillset.base)
         if root is None:
-            reports.append(SourceReport(group=group.name, source=source, root=None, skipped=reason))
+            reports.append(SourceReport(skillset=skillset.name, source=source, root=None, skipped=reason))
             continue
         try:
             found = discover_skills(root)
         except CatalogError as exc:
             if not source.optional:
                 raise
-            reports.append(SourceReport(group=group.name, source=source, root=root, skipped=str(exc)))
+            reports.append(SourceReport(skillset=skillset.name, source=source, root=root, skipped=str(exc)))
             continue
-        reports.append(SourceReport(group=group.name, source=source, root=root, skills=tuple(found)))
+        reports.append(SourceReport(skillset=skillset.name, source=source, root=root, skills=tuple(found)))
     return reports
 
 
-def source_root(
-    source: SkillSource, cache_root: Path, *, base: Path | None = None
-) -> tuple[Path | None, str | None]:
+def source_root(source: SkillSource, cache_root: Path, *, base: Path | None = None) -> tuple[Path | None, str | None]:
     """The directory holding a source's skills, or ``(None, reason)`` when an optional one is unavailable.
 
     A relative local path is resolved against ``base`` — the directory of the config
-    file that declared the group — so a configuration describes itself instead of
-    the directory the command happened to be run from. Without ``base`` (a group
+    file that declared the skillset — so a configuration describes itself instead of
+    the directory the command happened to be run from. Without ``base`` (a skillset
     assembled in code) the path keeps its historical meaning: relative to the
     working directory.
     """

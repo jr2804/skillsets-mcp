@@ -43,20 +43,6 @@ def fake_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return home
 
 
-def local_config(skills_root: Path, *, name: str = "test", extra: str = "") -> str:
-    """A minimal configuration pointing at one local root."""
-    return f"""
-[groups.all]
-sources = ["{skills_root.as_posix()}"]
-
-[skillset]
-name = "{name}"
-title = "Test Writer"
-description = "A test skillset."
-{extra}
-"""
-
-
 @pytest.fixture
 def skills_root(make_skill: Callable[..., Path]) -> Path:
     """A source root with three skills and one non-skill folder."""

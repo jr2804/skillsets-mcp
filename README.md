@@ -19,9 +19,9 @@ copied into it — `.agents/skills/<name>/SKILL.md` for one host,
 `.claude/skills/<name>/SKILL.md` for the next — and the copies drift apart. The skills
 are fine; keeping N projects × M hosts in step is not.
 
-A **skillset** is a configuration file that names **groups** of skill sources and
-selects the ones one server exposes. `skillsets-mcp serve` offers them over MCP, so a
-host reads the skills where they already live: nothing is copied into the project, and a
+A **skillset** is a named set of skill sources, and it may include other skillsets to
+reuse what they collect. `skillsets-mcp serve` offers one skillset over MCP, so a host
+reads the skills where they already live: nothing is copied into the project, and a
 fix lands once in the repository that owns the skill instead of in every copy. Hosts
 that implement the MCP Skills extension (`skills/list`, `skills/get`,
 `skill://<name>/SKILL.md` resources) see the skills natively; every other host calls
@@ -35,24 +35,20 @@ real.
 ## Connect an MCP host
 
 [`jr2804/sdo-skills`](https://github.com/jr2804/sdo-skills) publishes three ready-made
-skillsets in its `skillsets/` directory — `groups.toml` defines the groups once and
-`etsi.toml`, `3gpp.toml` and `itut.toml` each declare one skillset:
+skillsets in its `skillsets/` directory. A shared `common` skillset is declared once,
+and `etsi.toml`, `3gpp.toml` and `itut.toml` each declare one writer skillset that
+includes it:
 
 ```toml
-# sdo-skills/skillsets/groups.toml (excerpt)
-[groups.common]
+# two of the files in sdo-skills/skillsets/: the shared one, and 3gpp.toml
+[skillsets.common]
 sources = ["jr2804/sdo-skills/skills/common"]
 
-[groups.3gpp]
-sources = ["jr2804/sdo-skills/skills/3gpp"]
-```
-
-```toml
-# sdo-skills/skillsets/3gpp.toml
 [skillsets.3gpp]
 title = "3GPP Writer"
 description = "The 3GPP writing skills of jr2804/sdo-skills."
-groups = ["common", "3gpp"]
+include = ["common"]
+sources = ["jr2804/sdo-skills/skills/3gpp"]
 ```
 
 Point a host at that directory and the merge is visible to it. `sync` materialises every
@@ -61,15 +57,16 @@ git source of the configuration under `~/.cache/skillsets`; `serve`, `catalog` a
 
 ```console
 $ uvx skillsets-mcp sync --config ~/src/sdo-skills/skillsets
-synced jr2804/sdo-skills/skills/common at 98341b3ee8c0
-synced jr2804/sdo-skills/skills/etsi at 98341b3ee8c0
-synced jr2804/sdo-skills/skills/3gpp at 98341b3ee8c0
-synced jr2804/sdo-skills/skills/itut at 98341b3ee8c0
-synced https://forge.etsi.org/rep/reimes/etsi-portal-tool at 6d708edfaa45
+synced jr2804/sdo-skills/skills/itut at b04e350395f8
+synced jr2804/sdo-skills/skills/common at b04e350395f8
+synced jr2804/sdo-skills/skills/etsi at b04e350395f8
+synced jr2804/sdo-skills/skills/3gpp at b04e350395f8
+synced https://forge.etsi.org/rep/reimes/etsi-portal-tool at 4c9d6e05c043
 lock: /home/me/.cache/skillsets/skills.lock.toml
 ```
 
-`--skillset` is required here because the directory declares three. Each skillset is
+`--skillset` is required here because the directory declares three skillsets that
+nothing else includes; `common` can still be served on its own. Each skillset is
 one server; Claude Code (`.mcp.json`) takes the same `mcpServers` shape that `install`
 prints for its generated file:
 
@@ -103,11 +100,10 @@ into your global configuration and prints a fragment you can paste: see
 [Install from a repository](#install-from-a-repository).
 
 With this configuration the `3gpp` skillset serves 13 skills — the five `sdo-*` skills
-of `common` and the eight `3gpp-*` ones. The fifth `synced` line is
-`groups.etsi-tools`, an optional source; had it been unreachable, `sync` would have
-printed `skipped optional …` and carried on instead of failing. `sync` records every
-commit in `skills.lock.toml`, and `serve`, `catalog` and `check` read that lock and the
-cache, never the network:
+of `common` and the eight `3gpp-*` ones. The `etsi-tools` skillset holds one optional
+source; had it been unreachable, `sync` would have printed `skipped optional …` and
+carried on instead of failing. `sync` records every commit in `skills.lock.toml`, and
+`serve`, `catalog` and `check` read that lock and the cache, never the network:
 
 ```console
 $ uvx skillsets-mcp catalog --config ~/src/sdo-skills/skillsets --skillset 3gpp
@@ -128,8 +124,8 @@ instead of cloning behind your back.
 - [Why skillsets?](#why-skillsets)
 - [Tutorial](#tutorial)
   - [1. Serve a single skill](#1-serve-a-single-skill)
-  - [2. Collect skills into a group](#2-collect-skills-into-a-group)
-  - [3. Compose groups](#3-compose-groups)
+  - [2. Collect skills into a skillset](#2-collect-skills-into-a-skillset)
+  - [3. Compose skillsets](#3-compose-skillsets)
   - [4. Declare several skillsets](#4-declare-several-skillsets)
   - [5. Split the configuration across files](#5-split-the-configuration-across-files)
   - [6. Sync once, serve offline](#6-sync-once-serve-offline)
@@ -152,10 +148,10 @@ A skillset configuration fixes it:
 
 - **One source of truth.** Skills stay in their own repositories. Every project points
   at the same source, so an update lands everywhere instead of drifting between copies.
-- **Enable sets, not a pile of files.** A skillset selects the groups a server exposes;
+- **Enable sets, not a pile of files.** A skillset selects the skills a server exposes;
   unused skills stay out of the context without being deleted or moved.
-- **Composition instead of duplication.** A shared group is defined once and referenced
-  by every skillset that needs it. Groups can contain other groups, and each group
+- **Composition instead of duplication.** A shared skillset is defined once and included
+  by every skillset that needs it. Skillsets can include other skillsets, and each one
   expands exactly once even when several paths reach it.
 - **Subfolders are first-class.** A source may be one skill directory, a repository
   subdirectory, or a whole tree. Containers are scanned up to three levels and the
@@ -176,8 +172,8 @@ The steps build on each other. Each shows the configuration and the command to t
 
 ### 1. Serve a single skill
 
-A **group** lists **sources**. The smallest useful configuration points one group at a
-directory that contains a single `SKILL.md`:
+A **skillset** lists **sources**. The smallest useful configuration is one skillset
+pointed at a directory that contains a single `SKILL.md`:
 
 ```text
 my-project/
@@ -189,12 +185,8 @@ my-project/
 
 ```toml
 # skillsets.toml
-[groups.demo]
+[skillsets.release-notes]
 sources = ["./skills/release-notes"]
-
-[skillset]
-name = "release-notes"
-groups = ["demo"]
 ```
 
 `catalog` resolves the configuration without starting the server, and `serve` starts
@@ -212,12 +204,12 @@ serving 1 skills for skillset release-notes over stdio
 A local path needs no sync. Point the source at `./skills` instead and the directory
 becomes a *container*: every `SKILL.md` below it (up to three levels) is discovered.
 
-### 2. Collect skills into a group
+### 2. Collect skills into a skillset
 
-A group is the unit you enable or disable. Add more sources to it:
+A skillset is the unit you enable or disable. Add more sources to it:
 
 ```toml
-[groups.writing]
+[skillsets.writing]
 sources = [
   "./skills/release-notes",
   "./skills/changelog",
@@ -225,55 +217,46 @@ sources = [
 ]
 ```
 
-If the `[skillset]` omits `groups`, it uses every group in the configuration. As the
-configuration grows, name the groups you want:
+Sources keep their order, so skills are served in the order the skillset lists them.
+
+### 3. Compose skillsets
+
+A skillset may include other skillsets as well as list sources:
 
 ```toml
-[skillset]
-title = "Writing"
-groups = ["writing"]
-```
-
-### 3. Compose groups
-
-A group may reference other groups as well as sources:
-
-```toml
-[groups.shared]
+[skillsets.shared]
 sources = ["acme/skill-library/skills/shared"]
 
-[groups.writing]
-groups = ["shared"]
+[skillsets.writing]
+include = ["shared"]
 sources = ["./skills/release-notes", "./skills/changelog"]
-
-[skillset]
-groups = ["writing"]
 ```
 
 Resolution is deterministic:
 
-1. Referenced groups come first, in the order they are listed, then the group's own
+1. Included skillsets come first, in the order they are listed, then the skillset's own
    sources.
-2. Every group expands once. A diamond (`a` and `b` both reference `base`) is fine.
-3. Referencing the same group twice in one list, referencing an unknown group, or a
+2. Every skillset expands once. A diamond (`a` and `b` both include `base`) is fine.
+3. Including the same skillset twice in one list, including an unknown skillset, or a
    cycle (`a` → `b` → `a`) is an error.
-4. Skill names must be unique across the expanded groups. A duplicate is an error that
-   names both sources — silence would hide a collision between two repositories.
+4. Skill names must be unique across the expanded skillsets. A duplicate is an error
+   that names both sources — silence would hide a collision between two repositories.
 
 ### 4. Declare several skillsets
 
-Replace the single `[skillset]` with named `[skillsets.<name>]` tables. Each one is a
-complete selection:
+Add more `[skillsets.<name>]` tables. Each one is a complete selection and can be
+served on its own:
 
 ```toml
 [skillsets.writing]
 title = "Writing"
 description = "Shared skills plus the writing sources."
-groups = ["shared", "writing"]
+include = ["shared"]
+sources = ["./skills/release-notes", "./skills/changelog"]
 
 [skillsets.minimal]
 title = "Minimal"
-groups = ["shared"]
+include = ["shared"]
 ```
 
 One MCP process serves exactly one skillset:
@@ -286,14 +269,15 @@ $ skillsets-mcp catalog --skillset minimal
 skillset minimal — 2 skills
 ```
 
-When only one skillset is declared, the flag is optional. When several are declared,
-`serve` and `catalog` ask for `--skillset`; `check` resolves all of them. Use
-`--skillset` as soon as there is a choice — it makes the server's contents explicit in
-the host configuration.
+When exactly one skillset is not included by another, the flag is optional. When
+several can be served, `serve` and `catalog` ask for `--skillset`; `check` resolves
+all of them. Use `--skillset` as soon as there is a choice — it makes the server's
+contents explicit in the host configuration. A skillset that others include is still
+a skillset in its own right: `--skillset shared` serves just the shared skills.
 
 ### 5. Split the configuration across files
 
-Groups and skillsets do not have to live in one file. A project can use a
+Skillsets do not have to live in one file. A project can use a
 `.config/skillsets/conf.d/` tree, the same way mise does:
 
 ```text
@@ -302,44 +286,38 @@ my-project/
     └── skillsets/
         ├── config.toml
         └── conf.d/
-            ├── 10-groups.toml
+            ├── 10-shared.toml
             ├── 20-writing.toml
             └── 30-minimal.toml
 ```
 
 ```toml
-# .config/skillsets/conf.d/10-groups.toml — defined once, used everywhere
-[groups.shared]
+# .config/skillsets/conf.d/10-shared.toml — defined once, included everywhere
+[skillsets.shared]
 sources = ["acme/skill-library/skills/shared"]
-
-[groups.writing]
-groups = ["shared"]
-sources = ["./skills/release-notes"]
 ```
 
 ```toml
 # .config/skillsets/conf.d/20-writing.toml
 [skillsets.writing]
-groups = ["writing"]
+title = "Writing"
+include = ["shared"]
+sources = ["acme/skill-library/skills/writing"]
 ```
 
 ```toml
 # .config/skillsets/conf.d/30-minimal.toml
 [skillsets.minimal]
-groups = ["shared"]
+title = "Minimal"
+include = ["shared"]
 ```
 
-Every file is merged into one configuration:
-
-- **Groups** join one pool. Defining the same group in two files is an error, so a
-  group has exactly one definition.
-- **`[skillsets.<name>]`** may appear in several files; the definition closest to the
-  project wins, and `check` lists the overridden ones.
-- **`[skillset]`** is the single default skillset and follows the same closest-wins
-  rule.
+Every file is merged into one configuration: **`[skillsets.<name>]`** may appear in
+several files, and the definition closest to the project wins — `check` reports the
+overridden ones.
 
 The same mechanism gives you personal overrides: keep the shared `skillsets.toml` in
-git and add `skillsets.local.toml` with extra groups or a different selection.
+git and add `skillsets.local.toml` with extra skillsets or a closer definition of one.
 
 ### 6. Sync once, serve offline
 
@@ -368,7 +346,7 @@ A source is one of:
 - a full URL — `https://…`, `git@host:…`, `file://…`, including repository
   `/tree/<ref>/<path>` URLs
 - a local path — absolute, `./`, `../` or `~/`; a relative path resolves from the
-  directory of the configuration file that declares the group, so a committed
+  directory of the configuration file that declares the skillset, so a committed
   `skillsets.toml` describes itself wherever the command runs
 - a table for options: `{ path = "…", ref = "…", optional = true }`
 
@@ -410,40 +388,51 @@ global configuration, so you do not have to write the TOML by hand:
 
 ```console
 $ uvx skillsets-mcp install jr2804/sdo-skills
-installed 3 skillset(s) from jr2804/sdo-skills to /home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml
-  3gpp
-  etsi
-  itut
+installed 5 skillset(s) from jr2804/sdo-skills to /home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml
+  jr2804-sdo-skills-common
+  jr2804-sdo-skills-3gpp
+  jr2804-sdo-skills-etsi-tools
+  jr2804-sdo-skills-etsi
+  jr2804-sdo-skills-itut
 sync sources: skillsets-mcp sync
-serve with: skillsets-mcp serve --skillset 3gpp
+serve with: skillsets-mcp serve --skillset jr2804-sdo-skills-3gpp
 paste into your MCP client: {
   "mcpServers": {
     "jr2804-sdo-skills-3gpp": {
       "command": "uvx",
-      "args": ["skillsets-mcp", "serve", "--skillset", "3gpp", "--config", "/home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml"]
-    }
+      "args": [
+        "skillsets-mcp",
+        "serve",
+        "--skillset",
+        "jr2804-sdo-skills-3gpp",
+        "--config",
+        "/home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml"
+      ]
+    },
+    …
   }
 }
 ```
 
-The fragment carries one entry per installed skillset (`…-etsi`, `…-itut`), so the
-output above is abridged; with a single declared skillset the `--skillset` argument is
-omitted, because there is nothing to choose. `sync sources:` appears because the freshly
-written file pins git sources that have not been fetched yet — it is a hint, not an
-error. Both hints describe the file that was written rather than the checkout it came
-from, and the fragment always spells out `--config`, because the client's working
-directory and home are not ours.
+The file carries one table per declared skillset, building blocks included; the
+fragment carries one entry per skillset a server can serve (`…-3gpp`, `…-etsi`,
+`…-itut`), so the output above is abridged. With a single such skillset the
+`--skillset` argument is omitted, because there is nothing to choose. `sync sources:`
+appears because the freshly written file pins git sources that have not been fetched
+yet — it is a hint, not an error. Both hints describe the file that was written rather
+than the checkout it came from, and the fragment always spells out `--config`, because
+the client's working directory and home are not ours.
 
 The repository declares its layout the same way this project documents it: a
 `skillsets.toml`, a `skillsets/` directory, or a `.config/skillsets/` tree - or points at
 those from `[tool.skillsets] configs` in `pyproject.toml`. Every match of the winning
-pattern is read, and all of them merge into one pool, so a `skillsets/` directory is a
-catalogue of files rather than a list of independent documents: give each file's groups
-unique names and each skillset its own `[skillsets.<name>]` table. Group and skillset
-names are configuration identity, and one installer run installs one merged view.
-Machine-local variants (`name.local.toml`, `.name.toml`, `.name.local.toml`) and a
-`configs` entry that leaves the repository are refused, because neither belongs to what
-the repository publishes.
+pattern is read, and all of them merge into one configuration, so a `skillsets/`
+directory is one document split across files: each `[skillsets.<name>]` table declared
+anywhere in it is installed, and a name declared in two files counts once, the closer
+definition winning. Skillset names are configuration identity, and one installer run
+installs one merged view. Machine-local variants (`name.local.toml`, `.name.toml`,
+`.name.local.toml`) and a `configs` entry that leaves the repository are refused,
+because neither belongs to what the repository publishes.
 
 The argument is a `owner/repo` shorthand or a full URL, and a local directory also works
 when it is a git checkout, so a repository can be installed before it is pushed. A
@@ -451,15 +440,16 @@ when it is a git checkout, so a repository can be installed before it is pushed.
 inside it would be pinned as a `owner/repo` locator for a repository that does not exist.
 Pass the directory instead, and its local sources stay local paths.
 
-The installed file is self-contained: every group is renamed `<owner>-<repo>-<group>`,
-git sources are pinned (commit by default; `--pin tag` or `--pin none` instead), local
-sources inside the repository become pinned repository sources, and sources outside it
-are refused. The commit is the default rather than the tag issue #1 proposed: a tag can
+The installed file is self-contained: every skillset is renamed
+`<owner>-<repo>-<skillset>`, and every name in an `include` list follows; git sources
+are pinned (commit by default; `--pin tag` or `--pin none` instead), local sources
+inside the repository become pinned repository sources, and sources outside it are
+refused. The commit is the default rather than the tag issue #1 proposed: a tag can
 be moved or re-pointed, so re-running `install` would silently change what the
 repository serves, while a commit id keeps the installed file stable. Files the tool
 did not write are never overwritten without `--force`, and an unchanged repository is not
 rewritten: re-installing it reports `unchanged` and leaves the file byte-identical.
-`--skillset` installs a subset, and `--to`
+`--skillset` installs one skillset together with the skillsets it includes, and `--to`
 names the exact file to write (default `~/.config/skillsets/conf.d/<owner>-<repo>.toml`).
 Installing every declared skillset is the default, so there is no `--all` flag.
 
@@ -470,47 +460,48 @@ touched, so tables from another `--skillset` run and any hand edit keep the pins
 carry. That is what keeps `install` usable as the update command rather than requiring
 `--force`, which would throw the other tables away.
 
-`--namespace <name>` replaces the `<owner>-<repo>` prefix, which is what keeps two
-repositories publishing the same group and skillset names apart:
+`--namespace <name>` replaces the `<owner>-<repo>` prefix with a shorter one:
 
 ```console
-uvx skillsets-mcp install jr2804/sdo-skills --namespace sdo
-installed 3 skillset(s) from jr2804/sdo-skills to /home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml
+$ uvx skillsets-mcp install jr2804/sdo-skills --namespace sdo
+installed 5 skillset(s) from jr2804/sdo-skills to /home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml
+  sdo-common
   sdo-3gpp
+  sdo-etsi-tools
   sdo-etsi
   sdo-itut
+sync sources: skillsets-mcp sync
 serve with: skillsets-mcp serve --skillset sdo-3gpp
 ```
 
 A namespaced install emits `sync sources: skillsets-mcp sync` above the `serve` hint
-whenever the pinned sources have not been fetched yet. The fragment keys stay
-`<owner>-<repo>-<skillset>` even then, so a namespaced table reads
-`jr2804-sdo-skills-sdo-3gpp`: the key names the file and the table, which is what a host
-needs to tell two installed repositories apart.
+whenever the pinned sources have not been fetched yet. Every skillset name becomes
+`sdo-<skillset>` and every `include` entry follows, while the pinned locators still
+name the repository they really come from. Because an installed file is append-merged
+rather than re-rendered, adding `--namespace` to an already installed repository leaves
+the first set of tables in place and adds a second, namespaced set beside them;
+`--force` is what rewrites the file from scratch. An empty namespace, or one outside
+letters, digits, `.`, `_` and `-`, is refused rather than sanitised.
 
-Group and skillset names become `sdo-<group>` and `sdo-<skillset>`, while the pinned
-locators still name the repository they really come from. Because an installed file is
-append-merged rather than re-rendered, adding `--namespace` to an already installed
-repository leaves the unprefixed tables in place and adds a second, prefixed set beside
-them; `--force` is what rewrites the file from scratch. An empty namespace, or one
-outside letters, digits, `.`, `_` and `-`, is refused rather than sanitised.
-
-That merge never drops a table silently. The marker line names the repository that wrote
-the file, so a table the file already carries is skipped only for that same repository;
-another repository's `[skillsets."all"]` is refused instead —
-`…/one.toml was installed from 'acme/lib', which already declares skillset 'all' —
-install with --namespace <name> to keep both, or --force to replace the file` — and a
-marked file whose header names no repository (one edited by hand, say) is refused the
-same way rather than guessed at. A hand edit that only touches prose survives: a
+That merge never drops a table silently. The marker line names the repository that
+wrote the file, and a table the file already carries is skipped only while it still
+says what its repository says. A hand edit that only touches prose survives: a
 table's title, description or comment may be rewritten without the next run objecting.
-What is not a hand edit is a group that names different `sources` or a different
-`groups` list than the repository declares — the file would keep a header pinning a
-commit those sources do not come from, so it is refused with
-`… already declares group 'base' with different sources` rather than kept. So installing
-one repository twice stays idempotent, `--namespace` appends a second, prefixed set
-beside the first, and `--force` rewrites the file as just the repository being
-installed. Two repositories that both declare a skillset named `all` therefore need
-`--namespace` to share one target file.
+What is not a hand edit is a skillset that names different `sources` or a different
+`include` list than the repository declares — the file would keep a header pinning a
+commit those sources do not come from, so it is refused with `… already declares
+skillset 'acme-lib-base' with different sources` rather than kept.
+
+Two repositories can share one target file without colliding, because every written
+name carries its repository's prefix: a second `install --to <same file>` appends its
+own tables and leaves the first repository's untouched. They meet only under one
+`--namespace`, and the second run is then refused instead of guessed at —
+`…/one.toml was installed from 'acme/lib', which already declares skillset 'x-all' —
+install with --namespace <name> to keep both, or --force to replace the file`. A marked
+file whose header names no repository (one edited by hand, say) is refused the same
+way whenever it declares a table the install would write. So installing one repository
+twice stays idempotent, `--force` rewrites the file as just the repository being
+installed, and a file the tool did not write is never touched without it.
 
 `--list` shows what would be installed without writing anything, and `--list --json`
 prints the same inventory as one JSON document; `--json` without `--list` is an error.
@@ -547,13 +538,14 @@ the same content, one file at a time.
 | ---------------------------- | ---------------------------------------------------------- |
 | `serve`                      | Serve a skillset (`--skillset`) over stdio (default) or `--transport http` |
 | `catalog`                    | List a skillset's (`--skillset`) skills, in order |
-| `check`                      | Validate every group and every declared skillset |
+| `check`                      | Validate every declared skillset |
 | `sync`                       | Fetch the git sources and write the lock file              |
 | `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--json`, `--skillset`, `--namespace`, `--to`, `--pin`, `--ref`, `--force`) |
 
 `check` is the gate to run before serving: it reports missing strict sources, skipped
-optional ones, invalid skills, duplicate names, groups that fail, overridden skillsets
-and skillsets that resolve to zero skills — and exits 1 when anything is wrong.
+optional ones, invalid skills, duplicate names, skillsets that fail, shadowed
+definitions and skillsets that resolve to zero skills — and exits 1 when anything is
+wrong.
 
 Shell completion (after the command is on your `PATH`):
 
@@ -604,13 +596,15 @@ skillsets-mcp/
 ├── examples/                   # reference configurations (basic, composed)
 ├── src/skillsets_mcp/
 │   ├── __about__.py            # version metadata
-│   ├── config.py               # groups + skillset interpretation
+│   ├── config.py               # skillset tables over config_hierarchy
 │   ├── sources.py              # source syntax -> local/git sources
 │   ├── cache.py                # cache layout and skills.lock.toml
 │   ├── git.py                  # dulwich clone/fetch (no git executable)
 │   ├── sync.py                 # clone or update the cache checkouts
+│   ├── install.py              # repository probing and pinned configuration rendering
 │   ├── catalog.py              # discovery, shadowing, skill resolution
 │   ├── server.py               # FastMCP server, extension + tools
+│   ├── errors.py               # the error hierarchy the CLI reports
 │   └── cli/                    # Cyclopts CLI (app, args, commands)
 ├── tests/                      # Test suite
 ├── .copier-answers.yml         # Template version tracking
@@ -624,7 +618,7 @@ The external [`config-hierarchy`](https://pypi.org/project/config-hierarchy/) pa
 owns the generic mechanics — discovering the mise-style hierarchy, expanding
 `--config` paths, merging tables and reporting duplicates/overrides. It has no FastMCP
 or `skillsets_mcp` imports and is published on its own;
-`src/skillsets_mcp/config.py` only interprets `[groups]` and `[skillset]`.
+`src/skillsets_mcp/config.py` only interprets `[skillsets.<name>]` tables.
 
 ## Tech Stack
 
