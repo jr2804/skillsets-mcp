@@ -1,34 +1,154 @@
 # Skillsets MCP
 
+<!-- BANNER: 21:9 hero image, centered, width=100% -->
+
 Serve named sets of agent skills (**skillsets**) over the
 [Model Context Protocol](https://modelcontextprotocol.io), so an MCP host can read them
 without copying them into every project.
 
-<!-- markdownlint-disable MD033 -->
 <p align="center">
   <a href="#"><img alt="Python 3.14+" src="https://img.shields.io/badge/python-3.14%2B-3776ab?logo=python"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="https://github.com/jr2804/skillsets-mcp/actions"><img alt="CI" src="https://github.com/jr2804/skillsets-mcp/actions/workflows/ci.yml/badge.svg"></a>
 </p>
-<!-- markdownlint-enable MD033 -->
 
-A configuration file declares **groups** — named collections of git or local skill
-sources, which may in turn reference other groups — and a **skillset** that selects the
-groups one server exposes. The server exposes the skills through the MCP Skills
-extension (`skills/list`, `skills/get`, `skill://<name>/SKILL.md` resources) and, for
-hosts that do not speak that extension yet, through two plain tools: `list_skills` and
-`read_skill`.
+## What problem does this solve?
 
-Skill content is not in this repository. Any agent-skills repository works: point a
-group at it with a git source (`owner/repo/sub/dir`) or a local path. The examples use
-fictional repositories only.
+Agent skills are directories with a `SKILL.md`. Once a project has a few, they get
+copied into it — `.agents/skills/<name>/SKILL.md` for one host,
+`.claude/skills/<name>/SKILL.md` for the next — and the copies drift apart. The skills
+are fine; keeping N projects × M hosts in step is not.
+
+A **skillset** is a configuration file that names **groups** of skill sources and
+selects the ones one server exposes. `skillsets-mcp serve` offers them over MCP, so a
+host reads the skills where they already live: nothing is copied into the project, and a
+fix lands once in the repository that owns the skill instead of in every copy. Hosts
+that implement the MCP Skills extension (`skills/list`, `skills/get`,
+`skill://<name>/SKILL.md` resources) see the skills natively; every other host calls
+`list_skills()` for the catalogue and `read_skill(name, path="SKILL.md")` for one file.
+
+Skill content is not in this repository. **This is not a skills library** — any
+agent-skills repository works, as a git source (`owner/repo/sub/dir`) or a local path.
+The tutorial uses fictional repositories; the `jr2804/sdo-skills` reference below is
+real.
+
+## Connect an MCP host
+
+[`jr2804/sdo-skills`](https://github.com/jr2804/sdo-skills) publishes three ready-made
+skillsets in its `skillsets/` directory — `groups.toml` defines the groups once and
+`etsi.toml`, `3gpp.toml` and `itut.toml` each declare one skillset:
+
+```toml
+# sdo-skills/skillsets/groups.toml (excerpt)
+[groups.common]
+sources = ["jr2804/sdo-skills/skills/common"]
+
+[groups.3gpp]
+sources = ["jr2804/sdo-skills/skills/3gpp"]
+```
+
+```toml
+# sdo-skills/skillsets/3gpp.toml
+[skillsets.3gpp]
+title = "3GPP Writer"
+description = "The 3GPP writing skills of jr2804/sdo-skills."
+groups = ["common", "3gpp"]
+```
+
+Point a host at that directory and the merge is visible to it. `sync` materialises every
+git source of the configuration under `~/.cache/skillsets`; `serve`, `catalog` and
+`check` then read that cache and never fetch:
+
+```console
+$ uvx skillsets-mcp sync --config ~/src/sdo-skills/skillsets
+synced jr2804/sdo-skills/skills/common at 98341b3ee8c0
+synced jr2804/sdo-skills/skills/etsi at 98341b3ee8c0
+synced jr2804/sdo-skills/skills/3gpp at 98341b3ee8c0
+synced jr2804/sdo-skills/skills/itut at 98341b3ee8c0
+synced https://forge.etsi.org/rep/reimes/etsi-portal-tool at 6d708edfaa45
+lock: /home/me/.cache/skillsets/skills.lock.toml
+```
+
+`--skillset` is required here because the directory declares three. Each skillset is
+one server; Claude Code (`.mcp.json`) takes the same `mcpServers` shape that `install`
+prints for its generated file:
+
+```json
+{
+  "mcpServers": {
+    "jr2804-sdo-skills-3gpp": {
+      "command": "uvx",
+      "args": [
+        "skillsets-mcp", "serve",
+        "--config", "/home/me/src/sdo-skills/skillsets",
+        "--skillset", "3gpp"
+      ]
+    },
+    "jr2804-sdo-skills-etsi": {
+      "command": "uvx",
+      "args": [
+        "skillsets-mcp", "serve",
+        "--config", "/home/me/src/sdo-skills/skillsets",
+        "--skillset", "etsi"
+      ]
+    }
+  }
+}
+```
+
+One entry per skillset — OpenCode spells the same servers differently (`"mcp"`,
+`"type": "local"`) and is shown under [Host configuration](#host-configuration). To skip
+the checkout entirely, `install` writes a self-contained, pinned copy of those tables
+into your global configuration and prints a fragment you can paste: see
+[Install from a repository](#install-from-a-repository).
+
+With this configuration the `3gpp` skillset serves 13 skills — the five `sdo-*` skills
+of `common` and the eight `3gpp-*` ones. The fifth `synced` line is
+`groups.etsi-tools`, an optional source; had it been unreachable, `sync` would have
+printed `skipped optional …` and carried on instead of failing. `sync` records every
+commit in `skills.lock.toml`, and `serve`, `catalog` and `check` read that lock and the
+cache, never the network:
+
+```console
+$ uvx skillsets-mcp catalog --config ~/src/sdo-skills/skillsets --skillset 3gpp
+skillset 3gpp — 13 skills
+  sdo-docx                         Formatting conventions and safe editing operations for .docx deliverables in standards work. Use
+  sdo-drafting                     Deliverable drafting for ETSI, 3GPP and ITU-T standards documents: skeleton and template selecti
+  [… 11 more, one line per skill …]
+```
+
+`sync` is the only command that fetches, so `serve` on a cold cache stops with
+`error: source 'jr2804/sdo-skills/skills/common' is not synced — run skillsets-mcp sync`
+instead of cloning behind your back.
+
+## Contents
+
+- [What problem does this solve?](#what-problem-does-this-solve)
+- [Connect an MCP host](#connect-an-mcp-host)
+- [Why skillsets?](#why-skillsets)
+- [Tutorial](#tutorial)
+  - [1. Serve a single skill](#1-serve-a-single-skill)
+  - [2. Collect skills into a group](#2-collect-skills-into-a-group)
+  - [3. Compose groups](#3-compose-groups)
+  - [4. Declare several skillsets](#4-declare-several-skillsets)
+  - [5. Split the configuration across files](#5-split-the-configuration-across-files)
+  - [6. Sync once, serve offline](#6-sync-once-serve-offline)
+  - [Source syntax](#source-syntax)
+- [Configuration discovery](#configuration-discovery)
+- [Install from a repository](#install-from-a-repository)
+- [Host configuration](#host-configuration)
+- [Commands](#commands)
+- [Development](#development)
+- [Project Structure](#project-structure)
+- [Tech Stack](#tech-stack)
+- [CI/CD](#cicd)
+- [License](#license)
 
 ## Why skillsets?
 
-Regular skill management copies a skill into each project, usually as
-`.agents/skills/<skill-name>/SKILL.md` or `.claude/skills/<skill-name>/SKILL.md`.
-That works for one tool in one repository, but it does not scale to several projects,
-tools and hosts. A skillset configuration fixes that:
+Copying a skill into each project works for one tool in one repository, but not for
+several projects, tools and hosts — [the problem above](#what-problem-does-this-solve).
+A skillset configuration fixes it:
 
 - **One source of truth.** Skills stay in their own repositories. Every project points
   at the same source, so an update lands everywhere instead of drifting between copies.
@@ -416,9 +536,10 @@ extension expose the same skills natively when `experimental.mcp_skills` is on:
 
 To serve several skillsets side by side, register one server per skillset, each with
 its own `--skillset` and, when needed, its own `--config`. Claude Code (`.mcp.json`)
-takes the same `command` array under `mcpServers`. A host that implements the skills
-extension sees the skills natively (Claude Code 2.1.332+ in beta); otherwise the two
-tools carry the same content, one file at a time.
+splits the array into `"command": "uvx"` and `"args": […]`, as shown in
+[Connect an MCP host](#connect-an-mcp-host). A host that implements the skills extension
+sees the skills natively (Claude Code 2.1.332+ in beta); otherwise the two tools carry
+the same content, one file at a time.
 
 ## Commands
 
