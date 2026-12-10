@@ -134,7 +134,11 @@ jobs:
           --output "$RUNNER_TEMP/release-notes.md"
 
     - name: Build package
-      run: uv build
+      # uv leaves an empty `dist/.gitignore` next to the archives, and the release
+      # step attaches everything in `dist/`.
+      run: |
+        uv build
+        rm -f dist/.gitignore
 
     - name: Publish to PyPI
       uses: pypa/gh-action-pypi-publish@release/v1

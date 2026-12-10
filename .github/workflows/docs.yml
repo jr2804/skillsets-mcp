@@ -11,6 +11,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency:
@@ -57,6 +58,33 @@ jobs:
       with:
         path: site/
         name: github-pages-${{ github.run_attempt }}
+    # deploy-pages looks the artifact up by name the moment the upload returns, and
+    # that lookup is eventually consistent: a deploy was now and then told `No
+    # artifacts named "github-pages-N" were found for this workflow run` for an
+    # artifact that existed. The same lookup, repeated here until it answers twice,
+    # turns that race into a short wait.
+    - name: Wait for the uploaded artifact to be listed
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ARTIFACT: github-pages-${{ github.run_attempt }}
+      run: |
+        set -euo pipefail
+        seen=0
+        for _ in $(seq 1 24); do
+          if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${ARTIFACT}&per_page=100" \
+            --jq '.artifacts[].name' | grep -qx "${ARTIFACT}"; then
+            seen=$((seen + 1))
+            if [ "${seen}" -ge 2 ]; then
+              echo "${ARTIFACT} is listed."
+              exit 0
+            fi
+          else
+            seen=0
+          fi
+          sleep 5
+        done
+        echo "::error::${ARTIFACT} was not listed after 24 lookups. Re-run this job."
+        exit 1
     - id: deployment
       uses: actions/deploy-pages@v5
       with:

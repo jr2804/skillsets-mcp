@@ -26,7 +26,7 @@ and the CLI. Full docs at `README.md` or `docs/`.
 mise dev        # install dependencies (uv sync -U --dev --all-extras --all-groups)
 mise test       # run pytest with coverage (100 % gate)
 mise lint       # ruff check --fix --unsafe-fixes
-mise typecheck  # ty check — in `mise all`, not in CI
+mise typecheck  # ty check
 mise spell      # codespell
 mise format     # pyreorder + ruff format + ruff import sort
 mise all        # test → lint → typecheck → spell → format → format-md → docs

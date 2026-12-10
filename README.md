@@ -563,7 +563,7 @@ skillsets-mcp --install-completion
 mise dev        # uv sync -U --dev --all-extras --all-groups
 mise test       # uv run pytest (100 % coverage gate)
 mise lint       # ruff check --fix --unsafe-fixes
-mise typecheck  # ty check src/ tests/   (in `mise all`, not in CI)
+mise typecheck  # ty check src/ tests/
 mise spell      # codespell src/ tests/
 mise format     # pyreorder + ruff format + ruff import sort
 mise all        # test + lint + typecheck + spell + format + format-md + docs
@@ -658,7 +658,7 @@ gate. A failure there is real and worth acting on: the job did have a runner.
 
 | Workflow | Triggers | Jobs |
 |----------|----------|------|
-| **CI** (`ci.yml`) | push, PR to main | quality (ruff, codespell) + test matrix (3.14, 3.15-dev on Linux/Windows; `fail-fast: false`) + docs build |
+| **CI** (`ci.yml`) | push, PR to main | quality (ruff, ty, codespell) + test matrix (3.14, 3.15-dev on Linux/Windows; `fail-fast: false`) + docs build |
 | **macOS** (`macos.yml`) | nightly 04:17 UTC, manual | test matrix (3.14, 3.15-dev) on `macos-latest` |
 | **Docs** (`docs.yml`) | push to main (docs, README, `zensical.toml`) | builds the Zensical site and deploys it to <https://jr2804.github.io/skillsets-mcp/> |
 | **Release** (`release.yml`) | push to main | computes the next calendar version (`YYYY.MM.N`), tags the commit, builds the package, and publishes a GitHub release with the artifacts and notes written from the commit log by `openrouter/free` (OpenRouter) |
