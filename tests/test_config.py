@@ -12,17 +12,16 @@ from skillsets_mcp.errors import ConfigError
 from skillsets_mcp.sources import GitSource, LocalSource
 
 VALID = """
-[groups.common]
+[skillsets.common]
 sources = ["owner/repo/skills/common"]
 
-[groups.tools]
+[skillsets.tools]
 sources = [{ path = "/opt/tools", optional = true }]
 
-[skillset]
-name = "writer"
+[skillsets.writer]
 title = "Writer"
 description = "Writes things."
-groups = ["common", "tools"]
+include = ["common", "tools"]
 """
 
 
@@ -107,49 +106,46 @@ def test_config_paths_no_configuration(tmp_path: Path) -> None:
 def test_load_config(tmp_path: Path) -> None:
     path = write(tmp_path / "conf.toml", VALID)
     config = load_config([path])
-    assert set(config.groups) == {"common", "tools"}
+    assert set(config.skillsets) == {"common", "tools", "writer"}
     assert config.files == (path,)
-    skillset = config.skillset
+    skillset = config.select()
     assert skillset.name == "writer"
     assert skillset.title == "Writer"
-    assert skillset.groups == ("common", "tools")
+    assert skillset.description == "Writes things."
+    assert skillset.include == ("common", "tools")
     assert skillset.path == path
-    common = config.groups["common"].sources[0]
+    common = config.skillsets["common"].sources[0]
     assert isinstance(common, GitSource)
     assert common.subdir == "skills/common"
-    tools = config.groups["tools"].sources[0]
+    tools = config.skillsets["tools"].sources[0]
     assert isinstance(tools, LocalSource)
     assert tools.optional is True
 
 
-def test_skillset_defaults_from_the_file_stem(tmp_path: Path) -> None:
-    path = write(tmp_path / "etsi.toml", "[groups.g]\nsources = ['owner/repo']\n[skillset]\n")
-    skillset = load_config([path]).skillset
-    assert skillset.name == "etsi"
-    assert skillset.title == "etsi"
+def test_metadata_is_optional(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[skillsets.solo]\nsources = ['owner/repo']\n")
+    skillset = load_config([path]).select()
+    assert skillset.name == "solo"
+    assert skillset.title == ""
     assert skillset.description == ""
-    assert skillset.groups is None
 
 
-def test_skillset_name_overrides_the_stem(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillset]\nname = 'chosen'\n")
-    assert load_config([path]).skillset.name == "chosen"
-
-
-def test_duplicate_group(tmp_path: Path) -> None:
-    first = write(tmp_path / "a.toml", VALID)
-    second = write(tmp_path / "b.toml", "[groups.common]\nsources = ['owner/repo']\n[skillset]\nname = 'x'\n")
-    with pytest.raises(ConfigError, match="group 'common' is defined twice"):
-        load_config([first, second])
-
-
-def test_duplicate_skillset_first_wins(tmp_path: Path) -> None:
-    first = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillset]\nname = 'first'\n")
-    second = write(tmp_path / "b.toml", "[skillset]\nname = 'second'\n")
+def test_a_closer_definition_replaces_the_whole_table(tmp_path: Path) -> None:
+    first = write(tmp_path / "a.toml", "[skillsets.common]\nsources = ['owner/repo']\ntitle = 'From a'\n")
+    second = write(tmp_path / "b.toml", "[skillsets.common]\nsources = ['owner/other']\n")
     config = load_config([first, second])
-    assert config.select().name == "first"
-    assert [skillset.name for skillset in config.skillsets] == ["first"]
-    assert [skillset.name for skillset in config.overridden] == ["second"]
+    assert config.skillsets["common"].sources[0].locator == "owner/repo"
+    assert config.skillsets["common"].title == "From a"
+    assert [(item.name, item.path) for item in config.shadowed] == [("common", second)]
+
+
+def test_a_shadowed_definition_is_inert(tmp_path: Path) -> None:
+    """A replaced table is never parsed further, so a broken one cannot fail the load."""
+    first = write(tmp_path / "a.toml", "[skillsets.common]\nsources = ['owner/repo']\n")
+    second = write(tmp_path / "b.toml", "[skillsets.common]\nsources = ['owner/other']\nextra = 1\n")
+    config = load_config([first, second])
+    assert config.skillsets["common"].sources[0].locator == "owner/repo"
+    assert [item.name for item in config.shadowed] == ["common"]
 
 
 def test_unknown_top_level_key(tmp_path: Path) -> None:
@@ -158,79 +154,64 @@ def test_unknown_top_level_key(tmp_path: Path) -> None:
         load_config([path])
 
 
-def test_groups_not_a_table(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", 'groups = "x"\n')
-    with pytest.raises(ConfigError, match=r"\[groups\] must be a table"):
-        load_config([path])
+@pytest.mark.parametrize("text", ["[groups.g]\nsources = ['owner/repo']\n", "[skillset]\nname = 'x'\n"])
+def test_the_old_grammar_is_refused(tmp_path: Path, text: str) -> None:
+    with pytest.raises(ConfigError, match="unknown key"):
+        load_config([write(tmp_path / "a.toml", text)])
 
 
-def test_group_not_a_table(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "groups = { common = 1 }\n")
-    with pytest.raises(ConfigError, match="groups.common must be a table"):
+def test_skillsets_not_a_table(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", 'skillsets = "x"\n')
+    with pytest.raises(ConfigError, match=r"\[skillsets\] must be a table"):
         load_config([path])
 
 
 def test_skillset_not_a_table(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", 'skillset = "x"\n')
-    with pytest.raises(ConfigError, match=r"\[skillset\] must be a table"):
+    path = write(tmp_path / "a.toml", "skillsets = { common = 1 }\n")
+    with pytest.raises(ConfigError, match="skillsets.common must be a table"):
         load_config([path])
 
 
 def test_no_skillset(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n")
-    with pytest.raises(ConfigError, match=r"no \[skillset\] or \[skillsets\.<name>\] defined"):
+    path = write(tmp_path / "a.toml", "# nothing here\n")
+    with pytest.raises(ConfigError, match=r"no \[skillsets\.<name>\] defined"):
         load_config([path])
 
 
-def test_named_skillsets_merge_across_files(tmp_path: Path) -> None:
-    first = write(
-        tmp_path / "a.toml",
-        "[groups.g]\nsources = ['owner/repo']\n[skillsets.etsi]\ntitle = 'ETSI'\n[skillsets.3gpp]\n",
-    )
-    second = write(tmp_path / "b.toml", "[skillsets.etsi]\ndescription = 'closest wins'\n")
-    config = load_config([second, first])
-    assert [skillset.name for skillset in config.skillsets] == ["3gpp", "etsi"]
-    chosen = config.select("etsi")
-    assert chosen.description == "closest wins"
-    assert chosen.title == "etsi"
-    assert [skillset.name for skillset in config.overridden] == ["etsi"]
-
-
-def test_default_skillset_is_the_only_named_one(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillsets.solo]\n")
-    assert load_config([path]).select().name == "solo"
-
-
-def test_several_skillsets_need_a_name(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillsets.etsi]\n[skillsets.3gpp]\n")
+def test_the_only_root_is_the_default(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[skillsets.base]\nsources = ['owner/repo']\n[skillsets.solo]\ninclude = ['base']\n")
     config = load_config([path])
-    with pytest.raises(ConfigError, match=r"several skillsets declared \(3gpp, etsi\)"):
+    assert config.roots == ("solo",)
+    assert config.select().name == "solo"
+
+
+def test_several_roots_need_a_name(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[skillsets.etsi]\nsources = ['owner/repo']\n[skillsets.3gpp]\nsources = ['owner/other']\n")
+    config = load_config([path])
+    with pytest.raises(ConfigError, match=r"several skillsets can be served \(3gpp, etsi\)"):
         config.select()
     with pytest.raises(ConfigError, match="unknown skillset 'nope'"):
         config.select("nope")
 
 
-def test_singular_and_named_skillset_collide(tmp_path: Path) -> None:
-    path = write(
-        tmp_path / "a.toml",
-        "[groups.g]\nsources = ['owner/repo']\n[skillset]\nname = 'same'\n[skillsets.same]\n",
-    )
-    with pytest.raises(ConfigError, match="skillset 'same' is declared twice"):
+def test_unknown_skillset_lists_the_declared_ones(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[skillsets.solo]\nsources = ['owner/repo']\n")
+    with pytest.raises(ConfigError, match="declared: solo"):
+        load_config([path]).select("nope")
+
+
+def test_skillset_unknown_key(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[skillsets.x]\nsources = ['owner/repo']\nextra = 1\n")
+    with pytest.raises(ConfigError, match="skillset 'x'"):
         load_config([path])
 
 
-def test_named_skillset_unknown_key(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillsets.x]\nextra = 1\n")
-    with pytest.raises(ConfigError, match=r"\[skillsets\.x\]"):
-        load_config([path])
-
-
-def test_named_skillset_selects_groups(tmp_path: Path) -> None:
+def test_a_skillset_includes_others(tmp_path: Path) -> None:
     path = write(
         tmp_path / "a.toml",
-        "[groups.a]\nsources = ['owner/repo']\n[groups.b]\nsources = ['owner/other']\n[skillsets.only]\ngroups = ['a']\n",
+        "[skillsets.a]\nsources = ['owner/repo']\n[skillsets.b]\nsources = ['owner/other']\n[skillsets.only]\ninclude = ['a']\n",
     )
-    assert load_config([path]).select("only").groups == ("a",)
+    assert load_config([path]).select("only").include == ("a",)
 
 
 def test_unreadable_config(tmp_path: Path) -> None:
@@ -246,128 +227,104 @@ def test_invalid_toml(tmp_path: Path) -> None:
         load_config([path])
 
 
-def test_group_needs_sources(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = []\n[skillset]\nname = 'x'\n")
+def test_skillset_needs_sources(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = []\n")
     with pytest.raises(ConfigError, match="'sources' must be a non-empty list"):
         load_config([path])
 
 
-def test_group_sources_type(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = \"x\"\n[skillset]\nname = 'x'\n")
+def test_skillset_sources_type(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", '[skillsets.g]\nsources = "x"\n')
     with pytest.raises(ConfigError, match="'sources' must be a non-empty list"):
-        load_config([path])
-
-
-def test_group_unknown_key(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = [\"x\"]\notherkey = 1\n[skillset]\nname = 'x'\n")
-    with pytest.raises(ConfigError, match="unknown key"):
-        load_config([path])
-
-
-def test_skillset_unknown_key(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillset]\nname = 'x'\nprofile = 'y'\n")
-    with pytest.raises(ConfigError, match="unknown key"):
         load_config([path])
 
 
 def test_skillset_title_empty(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillset]\nname = 'x'\ntitle = ' '\n")
+    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['owner/repo']\ntitle = ' '\n")
     with pytest.raises(ConfigError, match="'title' must be a non-empty string"):
         load_config([path])
 
 
 def test_skillset_description_empty(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillset]\nname = 'x'\ndescription = ''\n")
+    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['owner/repo']\ndescription = ''\n")
     with pytest.raises(ConfigError, match="'description' must be a non-empty string"):
         load_config([path])
 
 
-def test_skillset_groups_empty(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillset]\nname = 'x'\ngroups = []\n")
-    with pytest.raises(ConfigError, match="'groups' must be a non-empty list"):
+def test_include_empty(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['owner/repo']\ninclude = []\n")
+    with pytest.raises(ConfigError, match="'include' must be a non-empty list"):
         load_config([path])
 
 
-def test_skillset_groups_item_type(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillset]\nname = 'x'\ngroups = [1]\n")
+def test_include_item_type(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['owner/repo']\ninclude = [1]\n")
     with pytest.raises(ConfigError, match="must contain non-empty names"):
         load_config([path])
 
 
-def test_skillset_unknown_group(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[skillset]\nname = 'x'\ngroups = ['nope']\n")
-    with pytest.raises(ConfigError, match="unknown group"):
+def test_include_of_an_unknown_skillset(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[skillsets.top]\ninclude = ['nope']\n")
+    with pytest.raises(ConfigError, match="includes unknown skillset"):
         load_config([path])
 
 
-def test_skillset_group_twice(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[groups.g]\nsources = ['owner/repo']\n[skillset]\nname = 'x'\ngroups = ['g', 'g']\n")
-    with pytest.raises(ConfigError, match="names group 'g' twice"):
+def test_include_twice(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['owner/repo']\n[skillsets.top]\ninclude = ['g', 'g']\n")
+    with pytest.raises(ConfigError, match="includes 'g' twice"):
         load_config([path])
 
 
-def test_group_composes_other_groups(tmp_path: Path) -> None:
-    text = "[groups.base]\nsources = ['owner/repo']\n[groups.top]\ngroups = ['base']\n[skillset]\nname = 'x'\ngroups = ['top']\n"
+def test_a_skillset_composes_others(tmp_path: Path) -> None:
+    text = "[skillsets.base]\nsources = ['owner/repo']\n[skillsets.top]\ninclude = ['base']\n"
     config = load_config([write(tmp_path / "a.toml", text)])
-    assert config.groups["top"].sources == ()
-    assert config.groups["top"].groups == ("base",)
+    assert config.skillsets["top"].sources == ()
+    assert config.skillsets["top"].include == ("base",)
 
 
-def test_group_unknown_reference(tmp_path: Path) -> None:
-    text = "[groups.top]\ngroups = ['nope']\n[skillset]\nname = 'x'\n"
-    with pytest.raises(ConfigError, match="names unknown group"):
+def test_skillset_cycle(tmp_path: Path) -> None:
+    text = "[skillsets.a]\ninclude = ['b']\n[skillsets.b]\ninclude = ['a']\n"
+    with pytest.raises(ConfigError, match="skillsets form a cycle: a -> b -> a"):
         load_config([write(tmp_path / "a.toml", text)])
 
 
-def test_group_reference_twice(tmp_path: Path) -> None:
-    text = "[groups.g]\nsources = ['owner/repo']\n[groups.top]\ngroups = ['g', 'g']\n[skillset]\nname = 'x'\n"
-    with pytest.raises(ConfigError, match="names group 'g' twice"):
+def test_skillset_needs_sources_or_include(tmp_path: Path) -> None:
+    text = "[skillsets.empty]\n"
+    with pytest.raises(ConfigError, match="needs 'sources', 'include', or both"):
         load_config([write(tmp_path / "a.toml", text)])
 
 
-def test_group_cycle(tmp_path: Path) -> None:
-    text = "[groups.a]\ngroups = ['b']\n[groups.b]\ngroups = ['a']\n[skillset]\nname = 'x'\n"
-    with pytest.raises(ConfigError, match="groups form a cycle: a -> b -> a"):
-        load_config([write(tmp_path / "a.toml", text)])
-
-
-def test_group_needs_sources_or_groups(tmp_path: Path) -> None:
-    text = "[groups.empty]\n[skillset]\nname = 'x'\n"
-    with pytest.raises(ConfigError, match="needs 'sources', 'groups', or both"):
-        load_config([write(tmp_path / "a.toml", text)])
-
-
-def test_group_remembers_the_file_that_declared_it(tmp_path: Path) -> None:
+def test_a_skillset_remembers_the_file_that_declared_it(tmp_path: Path) -> None:
     """Relative local sources resolve against the declaring file, not the working directory."""
     project = tmp_path / "project"
     nested = write(project / "nested" / "conf.toml", VALID)
-    path = write(project / "skillsets.toml", "[groups.extra]\nsources = ['./shared']\n[skillset]\ngroups = ['extra']\n")
+    path = write(project / "skillsets.toml", "[skillsets.extra]\nsources = ['./shared']\n")
     config = load_config([nested, path])
-    assert config.groups["common"].base == nested.parent
-    assert config.groups["extra"].base == project
+    assert config.skillsets["common"].base == nested.parent
+    assert config.skillsets["extra"].base == project
 
 
-def test_a_referenced_group_keeps_its_own_base(tmp_path: Path) -> None:
-    base = write(tmp_path / "shared" / "conf.toml", "[groups.base]\nsources = ['./lib']\n")
-    top = write(tmp_path / "top.toml", "[groups.top]\ngroups = ['base']\n[skillset]\ngroups = ['top']\n")
+def test_an_included_skillset_keeps_its_own_base(tmp_path: Path) -> None:
+    base = write(tmp_path / "shared" / "conf.toml", "[skillsets.base]\nsources = ['./lib']\n")
+    top = write(tmp_path / "top.toml", "[skillsets.top]\ninclude = ['base']\n")
     config = load_config([base, top])
-    assert config.groups["base"].base == tmp_path / "shared"
-    assert config.groups["top"].base == tmp_path
+    assert config.skillsets["base"].base == tmp_path / "shared"
+    assert config.skillsets["top"].base == tmp_path
 
 
 def test_basic_example() -> None:
     config = load_config([Path("examples/basic.toml")])
-    assert config.skillset.name == "writing"
-    assert config.skillset.groups == ("local", "writing")
-    assert set(config.groups) == {"local", "shared", "writing"}
-    assert config.groups["writing"].groups == ("shared",)
+    assert config.select().name == "everything"
+    assert config.select().include == ("local", "writing")
+    assert set(config.skillsets) == {"local", "shared", "writing", "everything"}
+    assert config.skillsets["writing"].include == ("shared",)
 
 
 def test_composed_example() -> None:
     config = load_config([Path("examples/composed.toml")])
-    assert [skillset.name for skillset in config.skillsets] == ["python", "typescript"]
-    assert config.select("python").groups == ("python",)
-    assert config.groups["python"].groups == ("core",)
+    assert sorted(config.skillsets) == ["core", "python", "typescript"]
+    assert config.select("python").include == ("core",)
+    assert config.roots == ("python", "typescript")
 
 
 def write(path: Path, text: str) -> Path:

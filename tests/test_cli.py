@@ -15,16 +15,26 @@ import pytest
 
 from skillsets_mcp import __version__
 from skillsets_mcp import install as installer
+from skillsets_mcp.cache import source_dir
 from skillsets_mcp.cli import commands
 from skillsets_mcp.cli.app import app, main
 from skillsets_mcp.config import load_config
 from skillsets_mcp.errors import CatalogError, ConfigError, SyncError
-from skillsets_mcp.sources import SkillSource
+from skillsets_mcp.sources import GitSource, SkillSource
 from skillsets_mcp.sync import SyncResult
 
 WRITE = Callable[..., Path]
 #: What a git source that was never synced reports; `--list` shows the resolver's own words.
 UNSYNCED = "source 'https://github.com/acme/lib/skills' is not synced — run skillsets-mcp sync"
+
+
+TWO_REFS = """
+[skillsets.g]
+sources = [
+  { path = "acme/lib", ref = "v1" },
+  { path = "acme/lib", ref = "v2" },
+]
+"""
 
 
 class Recorder:
@@ -55,6 +65,13 @@ def test_catalog_selects_a_named_skillset(tmp_path: Path, skills_root: Path, cap
     assert "beta-only" not in out
 
 
+def test_catalog_serves_an_included_skillset(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A skillset another one includes is still servable on its own."""
+    path = write(tmp_path / "conf.toml", multi_config(skills_root))
+    run("catalog", "--config", str(path), "--skillset", "shared")
+    assert "skillset shared — 1 skills" in capsys.readouterr().out
+
+
 def test_check_lists_every_skillset(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = write(tmp_path / "conf.toml", multi_config(skills_root))
     run("check", "--config", str(path))
@@ -69,28 +86,28 @@ def test_catalog_rejects_an_unknown_skillset(tmp_path: Path, skills_root: Path, 
     assert "unknown skillset 'nope'" in capsys.readouterr().err
 
 
-def test_catalog_needs_a_choice_between_skillsets(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_catalog_needs_a_choice_between_roots(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = write(tmp_path / "conf.toml", multi_config(skills_root))
     run_fail("catalog", "--config", str(path))
-    assert "several skillsets declared (large, small)" in capsys.readouterr().err
+    assert "several skillsets can be served (large, small)" in capsys.readouterr().err
 
 
 def multi_config(skills_root: Path) -> str:
     return f"""
-[groups.shared]
+[skillsets.shared]
 sources = ["{(skills_root / "base").as_posix()}"]
 
-[groups.alpha]
+[skillsets.alpha]
 sources = ["{(skills_root / "alpha").as_posix()}"]
 
-[groups.beta]
+[skillsets.beta]
 sources = ["{(skills_root / "beta").as_posix()}"]
 
 [skillsets.small]
-groups = ["shared", "alpha"]
+include = ["shared", "alpha"]
 
 [skillsets.large]
-groups = ["shared", "alpha", "beta"]
+include = ["shared", "alpha", "beta"]
 """
 
 
@@ -117,6 +134,13 @@ def test_catalog_uses_the_configuration_discovered_from_the_working_directory(
     assert "skillset test — 3 skills" in capsys.readouterr().out
 
 
+def test_catalog_warns_about_a_shadowed_definition(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    first = write(tmp_path / "a.toml", config_text(skills_root))
+    second = write(tmp_path / "b.toml", '[skillsets.test]\nsources = ["."]\n')
+    run("catalog", "--config", str(first), "--config", str(second))
+    assert "is shadowed by a closer definition" in capsys.readouterr().err
+
+
 def test_serve_stdio(tmp_path: Path, skills_root: Path, stub: Recorder, capsys: pytest.CaptureFixture[str]) -> None:
     path = write(tmp_path / "conf.toml", config_text(skills_root))
     run("serve", "--config", str(path))
@@ -130,9 +154,25 @@ def test_serve_http(tmp_path: Path, skills_root: Path, stub: Recorder) -> None:
     assert stub.calls == [{"transport": "http", "host": "127.0.0.1", "port": 9001}]
 
 
+def test_serve_warns_about_a_shadowed_definition(tmp_path: Path, skills_root: Path, stub: Recorder, capsys: pytest.CaptureFixture[str]) -> None:
+    first = write(tmp_path / "a.toml", config_text(skills_root))
+    second = write(tmp_path / "b.toml", '[skillsets.test]\nsources = ["."]\n')
+    run("serve", "--config", str(first), "--config", str(second))
+    assert "is shadowed by a closer definition" in capsys.readouterr().err
+
+
 def test_serve_reports_an_optional_skip(tmp_path: Path, skills_root: Path, stub: Recorder, capsys: pytest.CaptureFixture[str]) -> None:
-    extra = f'[groups.optional]\nsources = [{{ path = "{(tmp_path / "absent").as_posix()}", optional = true }}]\n'
-    path = write(tmp_path / "conf.toml", config_text(skills_root, extra=extra))
+    text = f"""
+[skillsets.optional]
+sources = [{{ path = "{(tmp_path / "absent").as_posix()}", optional = true }}]
+
+[skillsets.test]
+sources = ["{skills_root.as_posix()}"]
+title = "Test Writer"
+description = "A test skillset."
+include = ["optional"]
+"""
+    path = write(tmp_path / "conf.toml", text)
     run("serve", "--config", str(path))
     assert stub.calls == [{"transport": "stdio"}]
     assert "skipped optional" in capsys.readouterr().err
@@ -148,34 +188,34 @@ def test_check_counts(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureF
     path = write(tmp_path / "conf.toml", config_text(skills_root))
     run("check", "--config", str(path))
     out = capsys.readouterr().out
-    assert "1 group(s), 1 skillset(s) from 1 file(s)" in out
+    assert "1 skillset(s) from 1 file(s)" in out
     assert "skillset test (from" in out
-    assert "group all — 3 skills from 1 source(s)" in out
+    assert "skillset test — 3 skills" in out
     assert "shared" in out
 
 
-def test_check_reports_overridden_skillsets(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_check_reports_shadowed_skillsets(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     first = write(tmp_path / "a.toml", config_text(skills_root))
-    second = write(tmp_path / "b.toml", '[skillset]\nname = "second"\n')
+    second = write(tmp_path / "b.toml", '[skillsets.test]\nsources = ["."]\n')
     run("check", "--config", str(first), "--config", str(second))
-    out = capsys.readouterr().out
-    assert "skillset test (from" in out
-    assert "overridden skillset second (from" in out
+    err = capsys.readouterr().err
+    assert "skillset 'test'" in err
+    assert "is shadowed by a closer definition" in err
+    assert str(second) in err
 
 
 def test_check_reports_duplicate_skills(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
     first = make_skill("one/same")
     second = make_skill("two/same")
     text = f"""
-[groups.g1]
+[skillsets.one]
 sources = ["{first.parent.as_posix()}"]
 
-[groups.g2]
+[skillsets.two]
 sources = ["{second.parent.as_posix()}"]
 
-[skillset]
-name = "test"
-groups = ["g1", "g2"]
+[skillsets.test]
+include = ["one", "two"]
 """
     path = write(tmp_path / "conf.toml", text)
     run_fail("check", "--config", str(path))
@@ -187,12 +227,11 @@ def test_check_reports_an_empty_skillset(tmp_path: Path, make_skill: WRITE, caps
     empty = tmp_path / "empty"
     empty.mkdir()
     text = f"""
-[groups.g]
+[skillsets.g]
 sources = [{{ path = "{empty.as_posix()}", optional = true }}]
 
-[skillset]
-name = "test"
-groups = ["g"]
+[skillsets.test]
+include = ["g"]
 """
     path = write(tmp_path / "conf.toml", text)
     run_fail("check", "--config", str(path))
@@ -205,37 +244,35 @@ def test_check_reports_a_missing_configuration(tmp_path: Path, capsys: pytest.Ca
     assert "error: config path does not exist" in capsys.readouterr().err
 
 
-def test_check_reports_a_failed_group(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_check_reports_a_failed_skillset(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     text = f"""
-[groups.g]
+[skillsets.g]
 sources = ["{(tmp_path / "absent").as_posix()}"]
 
-[skillset]
-name = "test"
-groups = ["g"]
+[skillsets.test]
+include = ["g"]
 """
     path = write(tmp_path / "conf.toml", text)
     run_fail("check", "--config", str(path))
     err = capsys.readouterr().err
     assert "error: source" in err
     assert "does not exist" in err
-    assert "cannot be resolved: its group(s) g failed" in err
+    assert "cannot be resolved: g failed" in err
 
 
-def test_check_accepts_a_composed_group(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
+def test_check_accepts_a_composed_skillset(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
     alpha = make_skill("one/alpha")
     beta = make_skill("two/beta")
     text = f"""
-[groups.base]
+[skillsets.base]
 sources = ["{alpha.parent.as_posix()}"]
 
-[groups.top]
-groups = ["base"]
+[skillsets.top]
+include = ["base"]
 sources = ["{beta.parent.as_posix()}"]
 
-[skillset]
-name = "test"
-groups = ["top"]
+[skillsets.test]
+include = ["top"]
 """
     path = write(tmp_path / "conf.toml", text)
     run("check", "--config", str(path))
@@ -244,17 +281,40 @@ groups = ["top"]
     assert "provided twice" not in captured.err
 
 
+def test_check_accepts_a_diamond(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
+    """A skillset two others include contributes once, so no skill is counted twice."""
+    shared = make_skill("shared/c")
+    first = make_skill("one/a")
+    second = make_skill("two/b")
+    text = f"""
+[skillsets.leaf]
+sources = ["{shared.parent.as_posix()}"]
+
+[skillsets.a]
+include = ["leaf"]
+sources = ["{first.parent.as_posix()}"]
+
+[skillsets.b]
+include = ["leaf"]
+sources = ["{second.parent.as_posix()}"]
+
+[skillsets.top]
+include = ["a", "b"]
+"""
+    path = write(tmp_path / "conf.toml", text)
+    run("check", "--config", str(path))
+    captured = capsys.readouterr()
+    assert "skillset top — 3 skills" in captured.out
+    assert "provided twice" not in captured.err
+
+
 def test_check_prints_a_shared_failure_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     text = f"""
-[groups.base]
+[skillsets.base]
 sources = ["{(tmp_path / "absent").as_posix()}"]
 
-[groups.top]
-groups = ["base"]
-
-[skillset]
-name = "test"
-groups = ["top"]
+[skillsets.top]
+include = ["base"]
 """
     path = write(tmp_path / "conf.toml", text)
     run_fail("check", "--config", str(path))
@@ -262,38 +322,60 @@ groups = ["top"]
     assert err.count("does not exist") == 1
 
 
-def test_check_reports_a_duplicate_inside_a_group(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
+def test_check_reports_a_duplicate_inside_a_skillset(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
     first = make_skill("one/same")
     second = make_skill("two/same")
     text = f"""
-[groups.g]
+[skillsets.g]
 sources = ["{first.parent.as_posix()}", "{second.parent.as_posix()}"]
 
-[skillset]
-name = "test"
-groups = ["g"]
+[skillsets.test]
+include = ["g"]
 """
     path = write(tmp_path / "conf.toml", text)
     run_fail("check", "--config", str(path))
     captured = capsys.readouterr()
     assert "error: skill 'same' is provided by both" in captured.err
-    assert "group g — 2 source(s)" in captured.out
+    assert "skillset g (from" in captured.out
+    assert "2 source(s)" in captured.out
 
 
 def test_check_prints_an_optional_source_as_skipped(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
     root = make_skill("solo")
     text = f"""
-[groups.g]
+[skillsets.g]
 sources = ["{root.parent.as_posix()}", {{ path = "{(tmp_path / "absent").as_posix()}", optional = true }}]
 
-[skillset]
-name = "test"
-groups = ["g"]
+[skillsets.test]
+include = ["g"]
 """
     path = write(tmp_path / "conf.toml", text)
     run("check", "--config", str(path))
     err = capsys.readouterr().err
     assert "skipped optional" in err
+
+
+def test_check_lists_each_ref_of_one_repository_under_its_own_name(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
+    """Two refs of one repository are two checkouts, and the listing tells them apart."""
+    cache = tmp_path / "cache"
+    path, first, second = two_refs(tmp_path)
+    seed_checkout(cache, tmp_path, first, make_skill, "one")
+    seed_checkout(cache, tmp_path, second, make_skill, "two")
+    run("check", "--config", str(path), "--cache", str(cache))
+    out = capsys.readouterr().out
+    assert "  acme/lib@v1: 1 skills" in out
+    assert "  acme/lib@v2: 1 skills" in out
+    assert "skillset g — 2 skills" in out
+
+
+def test_check_names_both_refs_when_they_provide_one_skill(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
+    """One skill from two refs is a real collision; the message says which two, not only how many."""
+    cache = tmp_path / "cache"
+    path, first, second = two_refs(tmp_path)
+    for source in (first, second):
+        seed_checkout(cache, tmp_path, source, make_skill, "same")
+    run_fail("check", "--config", str(path), "--cache", str(cache))
+    assert "error: skill 'same' is provided by both acme/lib@v1 and acme/lib@v2" in capsys.readouterr().err
 
 
 def test_sync_reports_a_missing_configuration(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -338,16 +420,12 @@ def test_sync_reports_a_failure(tmp_path: Path, skills_root: Path, monkeypatch: 
     assert "error: git is not installed" in capsys.readouterr().err
 
 
-def config_text(skills_root: Path, *, extra: str = "") -> str:
+def config_text(skills_root: Path) -> str:
     return f"""
-[groups.all]
+[skillsets.test]
 sources = ["{skills_root.as_posix()}"]
-
-[skillset]
-name = "test"
 title = "Test Writer"
 description = "A test skillset."
-{extra}
 """
 
 
@@ -384,13 +462,11 @@ def test_install_list(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: p
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
     run("install", "--list", "acme/lib")
     out = capsys.readouterr().out
-    assert "acme/lib — 2 skillset(s) from 1 file(s)" in out
+    assert "acme/lib — 3 skillset(s) from 1 file(s)" in out
     assert "alpha — Alpha Writer" in out
 
 
-def test_install_writes_a_file_the_next_command_can_read(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_install_writes_a_file_the_next_command_can_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """The hints describe the file that was written, not the probe it came from.
 
     The write pins every source to a commit, so the written file's sources are git
@@ -402,14 +478,12 @@ def test_install_writes_a_file_the_next_command_can_read(
     target = tmp_path / "out" / "acme-lib.toml"
     run("install", "acme/lib", "--to", str(target))
     out = capsys.readouterr().out
-    assert [item.name for item in load_config([target]).skillsets] == ["alpha", "beta"]
+    assert sorted(load_config([target]).skillsets) == ["acme-lib-all", "acme-lib-alpha", "acme-lib-beta"]
     assert "sync sources: skillsets-mcp sync --config" in out
     assert out.index("sync sources") < out.index("serve with")
 
 
-def test_install_hints_a_discovered_target_without_config(
-    monkeypatch: pytest.MonkeyPatch, fake_home: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_install_hints_a_discovered_target_without_config(monkeypatch: pytest.MonkeyPatch, fake_home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A file in the discovery directory needs no `--config` in the shell hint.
 
     The paste-ready fragment always names it: the client's environment is unknown.
@@ -420,27 +494,24 @@ def test_install_hints_a_discovered_target_without_config(
     target = fake_home / ".config" / "skillsets" / "conf.d" / "acme-lib.toml"
     run("install", "acme/lib", "--to", str(target))
     out = capsys.readouterr().out
-    assert "serve with: skillsets-mcp serve --skillset alpha\n" in out
+    assert "serve with: skillsets-mcp serve --skillset acme-lib-alpha\n" in out
     shell = out.split("serve with: ")[1].splitlines()[0]
     assert "--config" not in shell
 
 
-def test_install_warns_about_a_skillset_sync_cannot_fix(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_install_warns_about_a_skillset_sync_cannot_fix(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A duplicate skill name survives every `sync`, so the write must say so."""
     text = """\
-[groups.one]
+[skillsets.one]
 sources = ["./skills/one"]
 
-[groups.two]
+[skillsets.two]
 sources = ["./skills/two"]
 
-[skillset]
-name = "all"
+[skillsets.all]
 title = "Broken"
-description = "Two groups provide the same skill."
-groups = ["one", "two"]
+description = "Two skillsets provide the same skill."
+include = ["one", "two"]
 """
     probe = fake_install_probe(tmp_path, config=text)
     for name in ("one", "two"):
@@ -455,26 +526,24 @@ groups = ["one", "two"]
     run("install", "acme/lib", "--to", str(target))
     captured = capsys.readouterr()
     assert "warning:" in captured.err
-    assert "'all' was installed but does not resolve" in captured.err
+    assert "'acme-lib-all' was installed but does not resolve" in captured.err
     assert "duplicate" in captured.err
     assert "sync sources" not in captured.out, "a duplicate is not a missing sync"
 
 
-def test_install_says_when_it_repinned_an_existing_file(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_install_says_when_it_repinned_an_existing_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A second install is the update command, so it reports the pins it moved."""
     text = """\
-[groups.all]
+[skillsets.all]
 sources = ["."]
 
 [skillsets.alpha]
 title = "Alpha Writer"
-groups = ["all"]
+include = ["all"]
 
 [skillsets.beta]
 title = "Beta Writer"
-groups = ["all"]
+include = ["all"]
 """
     target = tmp_path / "out" / "acme-lib.toml"
     first = fake_install_probe(tmp_path, config=text)
@@ -485,15 +554,13 @@ groups = ["all"]
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: moved)
     run("install", "acme/lib", "--to", str(target))
     out = capsys.readouterr().out
-    assert "installed 2 skillset(s)" in out, "the pins changed, so the file changed"
+    assert "installed 3 skillset(s)" in out, "the pins changed, so the file changed"
     assert "re-pinned every source of those tables" in out
     assert "abc123" not in target.read_text(encoding="utf-8")
     assert "def456" in target.read_text(encoding="utf-8")
 
 
-def test_install_prints_a_paste_ready_mcp_fragment(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_install_prints_a_paste_ready_mcp_fragment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """The proposal's last follow-up: the JSON a host actually pastes, not a shell line."""
     probe = fake_install_probe(tmp_path)
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
@@ -505,28 +572,22 @@ def test_install_prints_a_paste_ready_mcp_fragment(
         "mcpServers": {
             "acme-lib-alpha": {
                 "command": "uvx",
-                "args": ["skillsets-mcp", "serve", "--skillset", "alpha", "--config", str(target)],
+                "args": ["skillsets-mcp", "serve", "--skillset", "acme-lib-alpha", "--config", str(target)],
             },
             "acme-lib-beta": {
                 "command": "uvx",
-                "args": ["skillsets-mcp", "serve", "--skillset", "beta", "--config", str(target)],
+                "args": ["skillsets-mcp", "serve", "--skillset", "acme-lib-beta", "--config", str(target)],
             },
         }
     }
 
 
-def test_install_fragment_omits_the_selector_for_one_skillset(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """With one skillset there is nothing to choose, so the fragment stays short."""
+def test_install_fragment_omits_the_selector_for_one_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """With one root there is nothing to choose, so the fragment stays short."""
     text = """\
-[groups.all]
-sources = ["."]
-
-[skillset]
-name = "solo"
+[skillsets.solo]
 title = "Solo"
-groups = ["all"]
+sources = ["."]
 """
     probe = fake_install_probe(tmp_path, config=text)
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
@@ -560,14 +621,23 @@ def test_install_list_json(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caps
     run("install", "--list", "--json", "acme/lib")
     payload = json.loads(capsys.readouterr().out)
     assert payload["repository"] == "acme/lib"
-    assert payload["declared"] == 2
+    assert payload["declared"] == 3
     assert payload["config_files"] == [str(probe.config_files[0])]
     assert payload["skillsets"] == [
+        {
+            "name": "all",
+            "title": "",
+            "description": "",
+            "skillsets": ["all"],
+            "skills": None,
+            "resolved": False,
+            "error": UNSYNCED,
+        },
         {
             "name": "alpha",
             "title": "Alpha Writer",
             "description": "",
-            "groups": ["all"],
+            "skillsets": ["all", "alpha"],
             "skills": None,
             "resolved": False,
             "error": UNSYNCED,
@@ -576,7 +646,7 @@ def test_install_list_json(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caps
             "name": "beta",
             "title": "Beta Writer",
             "description": "",
-            "groups": ["all"],
+            "skillsets": ["all", "beta"],
             "skills": None,
             "resolved": False,
             "error": UNSYNCED,
@@ -591,7 +661,7 @@ def test_install_list_json_counts_resolved_skills(
     monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
     run("install", "--list", "--json", "acme/lib")
     payload = json.loads(capsys.readouterr().out)
-    assert [row["skills"] for row in payload["skillsets"]] == [3, 3]
+    assert [row["skills"] for row in payload["skillsets"]] == [3, 3, 3]
     assert all(row["resolved"] for row in payload["skillsets"])
 
 
@@ -633,7 +703,7 @@ def test_install_passes_the_namespace_through(monkeypatch: pytest.MonkeyPatch, t
     run("install", "acme/lib", "--namespace", "acme", "--to", str(tmp_path / "out" / "a.toml"))
     assert seen["namespace"] == "acme"
     out = capsys.readouterr().out
-    assert "installed 2 skillset(s) from acme/lib" in out
+    assert "installed 3 skillset(s) from acme/lib" in out
     assert "  acme-alpha" in out
 
 
@@ -662,31 +732,6 @@ def test_install_reports_an_invalid_namespace(monkeypatch: pytest.MonkeyPatch, t
     monkeypatch.setattr(commands.installer, "install", broken)
     run_fail("install", "acme/lib", "--namespace", "not a name")
     assert "invalid namespace" in capsys.readouterr().err
-
-
-def test_install_refuses_a_dropped_singular_skillset(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    probe = fake_install_probe(tmp_path)
-    first = write(
-        tmp_path / "repo" / "skillsets" / "one.toml",
-        '[groups.all]\nsources = ["https://github.com/acme/lib/skills"]\n\n[skillset]\nname = "one"\ntitle = "One"\ndescription = "d"\ngroups = ["all"]\n',
-    )
-    second = write(
-        tmp_path / "repo" / "skillsets" / "two.toml",
-        '[skillset]\nname = "two"\ntitle = "Two"\ndescription = "d"\ngroups = ["all"]\n',
-    )
-    loaded = load_config((first, second))
-    assert [item.name for item in loaded.skillsets] == ["one"], "config.py keeps only the closest singular table"
-    assert [item.name for item in loaded.overridden] == ["two"]
-    shadowed = dataclasses.replace(probe, config=loaded, config_files=(first, second))
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: shadowed)
-    run_fail("install", "--list", "acme/lib")
-    err = capsys.readouterr().err
-    # The message lists the declaring files in discovery order, so assert membership
-    # rather than one specific ordering.
-    assert "all declare a singular [skillset]" in err
-    assert str(first) in err
-    assert str(second) in err
-    assert "[skillsets.<name>]" in err
 
 
 def test_install_releases_a_temporary_probe(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -743,16 +788,16 @@ def fake_install_probe(tmp_path: Path, *, skills_root: Path | None = None, confi
         config
         if config is not None
         else f"""
-[groups.all]
+[skillsets.all]
 sources = ["{sources}"]
 
 [skillsets.alpha]
 title = "Alpha Writer"
-groups = ["all"]
+include = ["all"]
 
 [skillsets.beta]
 title = "Beta Writer"
-groups = ["all"]
+include = ["all"]
 """,
     )
     return installer.Probe(
@@ -766,7 +811,23 @@ groups = ["all"]
     )
 
 
+def two_refs(tmp_path: Path) -> tuple[Path, GitSource, GitSource]:
+    """Write a configuration that pins one repository to two refs; return it and the two sources."""
+    path = write(tmp_path / "conf.toml", TWO_REFS)
+    first, second = load_config([path]).skillsets["g"].sources
+    assert isinstance(first, GitSource)
+    assert isinstance(second, GitSource)
+    return path, first, second
+
+
 def write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
     return path
+
+
+def seed_checkout(cache: Path, base: Path, source: GitSource, make_skill: WRITE, name: str) -> None:
+    """Make ``source`` look synced, holding one skill called ``name``."""
+    target = source_dir(cache, source)
+    (target / ".git").mkdir(parents=True)
+    make_skill((target / "skills" / name).relative_to(base).as_posix())

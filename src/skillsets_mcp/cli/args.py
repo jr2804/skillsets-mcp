@@ -38,7 +38,7 @@ NamespaceOption = Annotated[
     Parameter(
         name="--namespace",
         help=(
-            "Prefix the installed group and skillset names with this (letters, digits, '.', '_' and '-') instead of the "
+            "Prefix the installed skillset names with this (letters, digits, '.', '_' and '-') instead of the "
             "repository name. Installing again with a namespace adds a second, prefixed set of tables next to the "
             "unprefixed one; --force rewrites the file from scratch."
         ),

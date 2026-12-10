@@ -84,16 +84,22 @@ async def test_read_skill_unknown_path(server: FastMCP) -> None:
 
 def test_an_empty_description_leaves_no_gap(make_skill: WRITE) -> None:
     root = make_skill("solo")
-    skillset = Skillset(name="plain", title="Plain", description="", groups=None, path=Path("conf.toml"))
+    skillset = Skillset(name="plain", title="Plain", description="", sources=(), path=Path("conf.toml"))
     server = build_server(skillset, discover_skills(root.parent))
     assert "The Plain skillset.\n\nThis server offers 1 skill(s)." in (server.instructions or "")
+
+
+def test_an_untitled_skillset_falls_back_to_its_name(make_skill: WRITE) -> None:
+    root = make_skill("solo")
+    server = build_server(Skillset(name="plain", sources=()), discover_skills(root.parent))
+    assert "The plain skillset." in (server.instructions or "")
 
 
 @pytest.fixture
 def server(make_skill: WRITE) -> FastMCP:
     root = make_skill("shared", description="Common rules.", files={"references/procedures.md": "Procedure text.\n"})
     make_skill("alpha-only", description="Alpha rules.")
-    skillset = Skillset(name="test", title="Test Writer", description="A test skillset.", groups=None, path=Path("conf.toml"))
+    skillset = Skillset(name="test", title="Test Writer", description="A test skillset.", sources=(), path=Path("conf.toml"))
     return build_server(skillset, discover_skills(root.parent))
 
 

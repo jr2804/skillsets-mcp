@@ -5,47 +5,20 @@ from __future__ import annotations
 import json
 import shutil
 import sys
-import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 
-from fastmcp.skills import Skill
-
 from skillsets_mcp import install as installer
 from skillsets_mcp.cache import resolve_cache
-from skillsets_mcp.catalog import SourceReport, expand_groups, merge_reports, resolve_group, resolve_skillset
+from skillsets_mcp.catalog import SourceReport, expand_skillsets, merge_reports, resolve_skillset, resolve_sources
 from skillsets_mcp.cli import args
-from skillsets_mcp.config import HIERARCHY, Config, Skillset, config_paths, load_config
+from skillsets_mcp.config import HIERARCHY, Config, config_paths, load_config
 from skillsets_mcp.errors import ConfigError, SkillsetsError
 from skillsets_mcp.server import build_server
 from skillsets_mcp.sync import sync_sources
 
 #: How every unsynced-source refusal ends; the one phrase ``sync`` can actually fix.
 _SYNC = "run skillsets-mcp sync"
-
-
-def serve(
-    *,
-    config: args.ConfigOption = None,
-    cache: args.CacheOption = None,
-    skillset: args.SkillsetOption = None,
-    transport: args.Transport = "stdio",
-    host: args.Host = "127.0.0.1",
-    port: args.Port = 8000,
-) -> None:
-    """Serve one skillset over stdio or http."""
-    try:
-        loaded = load_config(config_paths(config))
-        resolution = resolve_skillset(loaded, resolve_cache(cache), skillset)
-    except SkillsetsError as exc:
-        raise _fail(exc) from exc
-    _report_skipped(resolution.sources)
-    mcp = build_server(resolution.skillset, resolution.skills)
-    print(f"serving {len(resolution.skills)} skills for skillset {resolution.skillset.name} over {transport}", file=sys.stderr)
-    if transport == "stdio":
-        mcp.run(transport="stdio")
-    else:
-        mcp.run(transport="http", host=host, port=port)
 
 
 def catalog(
@@ -60,6 +33,7 @@ def catalog(
         resolution = resolve_skillset(loaded, resolve_cache(cache), skillset)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
+    _warn_shadowed(loaded)
     _report_skipped(resolution.sources)
     print(f"skillset {resolution.skillset.name} — {len(resolution.skills)} skills")
     for skill in resolution.skills:
@@ -68,53 +42,64 @@ def catalog(
 
 
 def check(*, config: args.ConfigOption = None, cache: args.CacheOption = None) -> None:
-    """Resolve every group and skillset, reporting drift."""
+    """Resolve every skillset, reporting drift."""
     try:
         loaded = load_config(config_paths(config))
         cache_root = resolve_cache(cache)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
+    _warn_shadowed(loaded)
     problems: list[str] = []
-    print(f"{len(loaded.groups)} group(s), {len(loaded.skillsets)} skillset(s) from {len(loaded.files)} file(s)")
-    for skillset in loaded.skillsets:
-        print(f"skillset {skillset.name} (from {skillset.path})")
-    for other in loaded.overridden:
-        print(f"  overridden skillset {other.name} (from {other.path})")
-    reports, clean, failed = _check_groups(loaded, cache_root, problems)
-    for skillset in loaded.skillsets:
-        _check_skillset(skillset, loaded, reports=reports, clean=clean, failed=failed, problems=problems)
+    print(f"{len(loaded.skillsets)} skillset(s) from {len(loaded.files)} file(s)")
+    reports: dict[str, list[SourceReport]] = {}
+    failed: set[str] = set()
+    for name in sorted(loaded.skillsets):
+        skillset = loaded.skillsets[name]
+        try:
+            own = resolve_sources(skillset, cache_root)
+        except SkillsetsError as exc:
+            problems.append(str(exc))
+            failed.add(name)
+            continue
+        reports[name] = own
+        print(f"skillset {name} (from {skillset.path}) — {len(own)} source(s)")
+        _report_sources(own)
+        for report in own:
+            for skill in report.skills:
+                print(f"    {skill.name}")
+    for name in sorted(loaded.skillsets):
+        _check_skillset(loaded, name, reports=reports, failed=failed, problems=problems)
     if problems:
         for problem in dict.fromkeys(problems):
             print(f"error: {problem}", file=sys.stderr)
         raise SystemExit(1)
 
 
-def _check_groups(loaded: Config, cache_root: Path, problems: list[str]) -> tuple[dict[str, list[SourceReport]], set[str], set[str]]:
-    reports: dict[str, list[SourceReport]] = {}
-    clean: set[str] = set()
-    failed: set[str] = set()
-    for name in sorted(loaded.groups):
-        try:
-            group_reports = resolve_group(loaded.groups, name, cache_root)
-        except SkillsetsError as exc:
-            problems.append(str(exc))
-            failed.add(name)
-            continue
-        reports[name] = group_reports
-        merged: dict[str, Skill] | None = None
-        try:
-            merged = merge_reports(group_reports)
-        except SkillsetsError as exc:
-            problems.append(str(exc))
-            print(f"group {name} — {len(group_reports)} source(s)")
-        else:
-            clean.add(name)
-            print(f"group {name} — {len(merged)} skills from {len(group_reports)} source(s)")
-        _report_sources(group_reports)
-        if merged is not None:
-            for skill_name in merged:
-                print(f"    {skill_name}")
-    return reports, clean, failed
+def _check_skillset(
+    loaded: Config,
+    name: str,
+    *,
+    reports: dict[str, list[SourceReport]],
+    failed: set[str],
+    problems: list[str],
+) -> None:
+    """Merge the closure of one skillset; every included skillset contributes once."""
+    if name in failed:
+        return
+    expanded = expand_skillsets(loaded.skillsets, [name])
+    broken = [item.name for item in expanded if item.name in failed]
+    if broken:
+        problems.append(f"skillset {name!r} cannot be resolved: {', '.join(broken)} failed")
+        return
+    try:
+        skills = merge_reports([report for item in expanded for report in reports[item.name]])
+    except SkillsetsError as exc:
+        problems.append(str(exc))
+        return
+    if not skills:
+        problems.append(f"skillset {name!r} resolved to 0 skills")
+    else:
+        print(f"skillset {name} — {len(skills)} skills")
 
 
 def _report_sources(reports: list[SourceReport]) -> None:
@@ -125,37 +110,6 @@ def _report_sources(reports: list[SourceReport]) -> None:
             print(f"  {report.source.locator}: {len(report.skills)} skills")
 
 
-def _check_skillset(
-    skillset: Skillset,
-    loaded: Config,
-    *,
-    reports: dict[str, list[SourceReport]],
-    clean: set[str],
-    failed: set[str],
-    problems: list[str],
-) -> None:
-    selected = skillset.groups if skillset.groups is not None else tuple(loaded.groups)
-    expanded = expand_groups(loaded.groups, selected)
-    names = [group.name for group in expanded]
-    referenced = {child for group in expanded for child in group.groups}
-    roots = [name for name in names if name not in referenced]
-    broken = [name for name in names if name in failed]
-    if broken:
-        problems.append(f"skillset {skillset.name!r} cannot be resolved: its group(s) {', '.join(broken)} failed")
-        return
-    if not all(name in clean for name in names):
-        return
-    try:
-        skills = merge_reports([report for name in roots for report in reports[name]])
-    except SkillsetsError as exc:
-        problems.append(str(exc))
-    else:
-        if not skills:
-            problems.append(f"skillset {skillset.name!r} resolved to 0 skills")
-        else:
-            print(f"skillset {skillset.name} — {len(skills)} skills")
-
-
 def sync(*, config: args.ConfigOption = None, cache: args.CacheOption = None) -> None:
     """Clone or update every git source of the configuration."""
     try:
@@ -163,7 +117,7 @@ def sync(*, config: args.ConfigOption = None, cache: args.CacheOption = None) ->
         cache_root = resolve_cache(cache)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
-    sources = (source for group in loaded.groups.values() for source in group.sources)
+    sources = (source for skillset in loaded.skillsets.values() for source in skillset.sources)
     try:
         result = sync_sources(sources, cache_root)
     except SkillsetsError as exc:
@@ -199,7 +153,6 @@ def install(
         raise _fail(ConfigError("--json only applies to --list — pass them together"))
     try:
         found = installer.probe(repo, ref=ref)
-        _reject_dropped_singular(found)
         cache_root = resolve_cache(None)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
@@ -207,7 +160,7 @@ def install(
         if list_:
             try:
                 payload = _listing(found, cache_root=cache_root) if json_ else None
-                listed = None if payload is not None else installer.describe(found, cache_root=cache_root)
+                listed = None if json_ else installer.describe(found, cache_root=cache_root)
             except SkillsetsError as exc:
                 raise _fail(exc) from exc
             if payload is not None:
@@ -239,7 +192,7 @@ def install(
         written = load_config([target])
         for problem in _broken(written, names, cache_root=cache_root):
             print(f"warning: {problem}", file=sys.stderr)
-        for line in _next_steps(written, target, names=names, label=found.label, cache_root=cache_root):
+        for line in _next_steps(written, target, names=names, cache_root=cache_root):
             print(line)
     finally:
         _release(found)
@@ -259,8 +212,8 @@ def _listing(found: installer.Probe, *, cache_root: Path) -> dict[str, object]:
     """The machine-readable form of ``install --list``."""
     rows: list[dict[str, object]] = []
     installer.installable(found)
-    for item in found.config.skillsets:
-        groups = expand_groups(found.config.groups, item.groups or tuple(found.config.groups))
+    for item in found.config.skillsets.values():
+        expanded = expand_skillsets(found.config.skillsets, [item.name])
         error = _reason(found.config, item.name, cache_root=cache_root)
         count = None if error is not None else _count(found.config, item.name, cache_root=cache_root)
         rows.append(
@@ -268,7 +221,7 @@ def _listing(found: installer.Probe, *, cache_root: Path) -> dict[str, object]:
                 "name": item.name,
                 "title": item.title,
                 "description": item.description,
-                "groups": [group.name for group in groups],
+                "skillsets": [skillset.name for skillset in expanded],
                 "skills": count,
                 "resolved": error is None,
                 "error": error,
@@ -282,27 +235,20 @@ def _listing(found: installer.Probe, *, cache_root: Path) -> dict[str, object]:
     }
 
 
-def _reason(config: Config, name: str, *, cache_root: Path) -> str | None:
-    """Why one skillset does not resolve, or ``None`` when it does."""
-    try:
-        resolve_skillset(config, cache_root, name)
-    except SkillsetsError as exc:
-        return str(exc)
-    return None
-
-
 def _count(config: Config, name: str, *, cache_root: Path) -> int:
     """How many skills one resolvable skillset has."""
     return len(resolve_skillset(config, cache_root, name).skills)
 
 
-def _next_steps(config: Config, target: Path, *, names: Sequence[str], label: str, cache_root: Path) -> list[str]:
+def _next_steps(config: Config, target: Path, *, names: Sequence[str], cache_root: Path) -> list[str]:
     """The commands that make an installed file usable.
 
     ``config`` is the file that was just written, not the repository it came from: the
     write pins every source to a commit, so the hints must describe the pinned sources.
     """
-    selector = f" --skillset {names[0]}" if len(names) > 1 else ""
+    entry_points = [name for name in names if name in config.roots] or list(names)
+    choose = len(config.roots) != 1
+    selector = f" --skillset {entry_points[0]}" if choose else ""
     outside = not _discovered(target)
     lines: list[str] = []
     if _needs_sync(config, names, cache_root=cache_root):
@@ -310,25 +256,50 @@ def _next_steps(config: Config, target: Path, *, names: Sequence[str], label: st
         lines.append(f"sync sources: skillsets-mcp sync{config_option}")
     config_option = f" --config {target}" if outside else ""
     lines.append(f"serve with: skillsets-mcp serve{selector}{config_option}")
-    lines.append(f"paste into your MCP client: {_servers(target, names=names, label=label)}")
+    lines.append(f"paste into your MCP client: {_servers(target, names=entry_points, choose=choose)}")
     return lines
 
 
-def _servers(target: Path, *, names: Sequence[str], label: str) -> str:
-    """The ``mcpServers`` fragment a host needs, one entry per installed skillset.
+def _servers(target: Path, *, names: Sequence[str], choose: bool) -> str:
+    """The ``mcpServers`` fragment a host needs, one entry per installed entry point.
 
     ``--config`` is always spelled out here, unlike the shell hint: the fragment is
-    pasted into a client whose working directory and home are unknown to us.
+    pasted into a client whose working directory and home are unknown to us. The key is
+    the table name the file carries, which already names the repository it came from.
     """
-    slug = label.replace("/", "-")
     servers = {}
     for name in names:
         serve = ["uvx", "skillsets-mcp", "serve"]
-        if len(names) > 1:
+        if choose:
             serve += ["--skillset", name]
         serve += ["--config", str(target)]
-        servers[f"{slug}-{name}"] = {"command": serve[0], "args": serve[1:]}
+        servers[name] = {"command": serve[0], "args": serve[1:]}
     return json.dumps({"mcpServers": servers}, indent=2)
+
+
+def serve(
+    *,
+    config: args.ConfigOption = None,
+    cache: args.CacheOption = None,
+    skillset: args.SkillsetOption = None,
+    transport: args.Transport = "stdio",
+    host: args.Host = "127.0.0.1",
+    port: args.Port = 8000,
+) -> None:
+    """Serve one skillset over stdio or http."""
+    try:
+        loaded = load_config(config_paths(config))
+        resolution = resolve_skillset(loaded, resolve_cache(cache), skillset)
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    _warn_shadowed(loaded)
+    _report_skipped(resolution.sources)
+    mcp = build_server(resolution.skillset, resolution.skills)
+    print(f"serving {len(resolution.skills)} skills for skillset {resolution.skillset.name} over {transport}", file=sys.stderr)
+    if transport == "stdio":
+        mcp.run(transport="stdio")
+    else:
+        mcp.run(transport="http", host=host, port=port)
 
 
 def _needs_sync(config: Config, names: Sequence[str], *, cache_root: Path) -> bool:
@@ -358,33 +329,28 @@ def _broken(config: Config, names: Sequence[str], *, cache_root: Path) -> list[s
     return lines
 
 
+def _reason(config: Config, name: str, *, cache_root: Path) -> str | None:
+    """Why one skillset does not resolve, or ``None`` when it does."""
+    try:
+        resolve_skillset(config, cache_root, name)
+    except SkillsetsError as exc:
+        return str(exc)
+    return None
+
+
 def _discovered(target: Path) -> bool:
     """Whether ``target`` is one of the files the discovery hierarchy reads."""
     resolved = target.resolve()
     return any(path.resolve() == resolved for path in HIERARCHY.discover(cwd=Path.cwd(), home=Path.home()))
 
 
-def _reject_dropped_singular(found: installer.Probe) -> None:
-    """Refuse a singular ``[skillset]`` that another probed file shadows.
-
-    ``config.py`` keeps the closest singular table and records the others as
-    overridden, which is right for ``serve`` but wrong for ``install``: the installed
-    file would silently lose a skillset the repository meant to publish.
-    """
-    winners = {item.path for item in found.config.skillsets if _declares_singular(item.path)}
-    dropped = [path for path in found.config.files if path not in winners and _declares_singular(path)]
-    if not dropped:
-        return
-    declaring = [str(path) for path in found.config.files if path in winners or path in dropped]
-    raise ConfigError(
-        f"{' and '.join(declaring)} all declare a singular [skillset], so installing would silently drop all but one — "
-        f"give each skillset its own name under [skillsets.<name>]"
-    )
-
-
-def _declares_singular(path: Path) -> bool:
-    """Whether one configuration file carries the singular ``[skillset]`` table."""
-    return isinstance(tomllib.loads(path.read_text(encoding="utf-8")).get("skillset"), dict)
+def _warn_shadowed(loaded: Config) -> None:
+    """Report the definitions a closer file shadowed; they resolve to nothing."""
+    for shadowed in loaded.shadowed:
+        print(
+            f"warning: skillset {shadowed.name!r} from {shadowed.path} is shadowed by a closer definition",
+            file=sys.stderr,
+        )
 
 
 def _report_skipped(reports: Sequence[SourceReport]) -> None:

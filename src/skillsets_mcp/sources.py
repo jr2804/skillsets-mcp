@@ -15,13 +15,16 @@ A source is either a git locator in the style of `npx skills add` —
 replaced by a table that adds `optional` and `ref`:
 
     { path = "owner/repo/sub/dirs", ref = "v1.2.0", optional = true }
+
+A ref given that way becomes part of the source's name — ``owner/repo/sub/dirs@v1.2.0``,
+the way the string form spells it — so that two refs of one repository stay two sources.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +40,11 @@ _TREE = re.compile(r"^(?P<base>.+?)/(?:-/)?tree/(?P<ref>[^/]+)/(?P<subdir>.+)$")
 
 @dataclass(frozen=True)
 class Source:
-    """A source as written in the configuration."""
+    """A source as the configuration names it.
+
+    ``locator`` is the name a source is synced, locked and reported under: the string it
+    was written as, or ``path@ref`` when the ref came from the table's ``ref`` key.
+    """
 
     locator: str
 
@@ -77,15 +84,30 @@ def parse_source(spec: str | Mapping[str, Any], *, where: str) -> SkillSource:
     body, inline_ref = _split_ref(locator)
     if ref is not None and inline_ref is not None:
         raise ConfigError(f"{where}: source {locator!r} names a ref twice")
+    # Only the table's ``ref`` key states a ref the locator leaves out; read it before a
+    # ``/tree/<ref>/`` URL hands its own ref back as if it were this one.
+    key_ref = ref if ref is not None and inline_ref is None else None
     ref = ref if ref is not None else inline_ref
     if _URL.match(body) or _GIT_SSH.match(body):
-        return _git(locator, body, ref, optional, where)
+        return _named(_git(locator, body, ref, optional, where), key_ref)
     if _WINDOWS_ABS.match(body) or body.startswith(("/", "~", "./", "../", ".\\", "..\\")):
         return LocalSource(locator=locator, path=Path(body).expanduser(), optional=optional)
     shorthand = _SHORTHAND.fullmatch(body)
     if shorthand is not None:
-        return _github(locator, shorthand, ref, optional, where)
+        return _named(_github(locator, shorthand, ref, optional, where), key_ref)
     return LocalSource(locator=locator, path=Path(body).expanduser(), optional=optional)
+
+
+def _named(source: GitSource, ref: str | None) -> GitSource:
+    """Name a source after the ref its locator leaves out: ``owner/repo`` pinned to ``v1`` is ``owner/repo@v1``.
+
+    The locator is the name a source is synced, locked and reported under. One repository
+    pinned to two refs is two checkouts; while both answered to one name, the lock file
+    kept a single entry and the later commit replaced the earlier.
+    """
+    if ref is None:
+        return source
+    return replace(source, locator=f"{source.locator}@{ref}")
 
 
 def _table(spec: Mapping[str, Any], where: str) -> tuple[str, str | None, bool]:

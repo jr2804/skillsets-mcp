@@ -17,12 +17,13 @@ $ uvx skillsets-mcp --version
 2026.12.9
 ```
 
-A **skill** is a directory with a `SKILL.md` file. A **group** is a named list of
-skill sources. A **skillset** is the selection of groups one MCP server exposes.
+A **skill** is a directory with a `SKILL.md` file. A **skillset** is a named set of
+skill sources — local directories or git repositories — and it may include other
+skillsets. One MCP server serves one skillset.
 
 ## 1. Serve a single skill
 
-Start with the smallest configuration: one group, one source, one skillset.
+Start with the smallest configuration: one skillset, one source, one skill.
 
 ```text
 my-project/
@@ -34,17 +35,12 @@ my-project/
 
 ```toml
 # skillsets.toml
-[groups.demo]
+[skillsets.release-notes]
 sources = ["./skills/release-notes"]
-
-[skillset]
-name = "release-notes"
-groups = ["demo"]
 ```
 
-`[skillset]` is the single default skillset. `name` is optional (it defaults to the
-file stem), and `groups` lists the groups to serve. Because the source path itself
-contains a `SKILL.md`, it is treated as exactly one skill.
+The table key is the skillset's name. Because the source path itself contains a
+`SKILL.md`, it is treated as exactly one skill.
 
 ```console
 $ skillsets-mcp catalog
@@ -62,13 +58,13 @@ serving 1 skills for skillset release-notes over stdio
 Point the source at `./skills` instead and the directory becomes a *container*: every
 `SKILL.md` below it is discovered, up to three levels deep.
 
-## 2. Collect skills into a group
+## 2. Collect skills into a skillset
 
-A group is the unit you enable or disable. Add sources to it, including git
+A skillset is the unit you enable or disable. Add sources to it, including git
 repositories:
 
 ```toml
-[groups.writing]
+[skillsets.writing]
 sources = [
   "./skills/release-notes",
   "./skills/changelog",
@@ -76,46 +72,36 @@ sources = [
 ]
 ```
 
-Sources keep their order; skills are served in the order the groups and sources are
-declared. A git source is not fetched on startup — see [step 6](#6-sync-once-serve-offline).
+Sources keep their order; skills are served in the order they are declared. A git
+source is not fetched on startup — see [step 6](#6-sync-once-serve-offline).
 
-When the `[skillset]` omits `groups`, every group is served:
+`release-notes` and `writing` are two skillsets now, so pass `--skillset writing` to
+serve the new one — after a `sync`, because it names a git source.
 
-```toml
-[skillset]
-title = "Writing"
-```
+## 3. Compose skillsets
 
-That is convenient while experimenting, but naming the groups makes the server's
-contents explicit and stable when the configuration grows.
-
-## 3. Compose groups
-
-A group may reference other groups as well as sources. This is how a shared baseline is
-defined once and reused:
+A skillset may include other skillsets as well as list sources. This is how a shared
+baseline is defined once and reused:
 
 ```toml
-[groups.shared]
+[skillsets.shared]
 sources = ["acme/skill-library/skills/shared"]
 
-[groups.writing]
-groups = ["shared"]
+[skillsets.writing]
+include = ["shared"]
 sources = ["./skills/release-notes", "./skills/changelog"]
-
-[skillset]
-groups = ["writing"]
 ```
 
-The `writing` group expands to `shared`, then to its own sources, in that order.
+The `writing` skillset expands to `shared`, then to its own sources, in that order.
 
 The rules are deliberately strict, because silent ambiguity is worse than a failed
 start:
 
-1. Referenced groups come first, in the order listed, then the group's own sources.
-2. Every group expands once. A diamond (`a` and `b` both reference `base`) is fine.
-3. Referencing the same group twice in one list, referencing an unknown group, or a
+1. Included skillsets come first, in the order listed, then the skillset's own sources.
+2. Every skillset expands once. A diamond (`a` and `b` both include `base`) is fine.
+3. Including the same skillset twice in one list, including an unknown skillset, or a
    cycle (`a` → `b` → `a`) is an error.
-4. A skill name must be unique across the expanded groups. A duplicate is an error
+4. A skill name must be unique across the expanded skillsets. A duplicate is an error
    naming both sources.
 
 ## 4. Declare several skillsets
@@ -126,14 +112,16 @@ When one configuration should offer different views, declare named skillsets:
 [skillsets.writing]
 title = "Writing"
 description = "Shared skills plus the writing sources."
-groups = ["shared", "writing"]
+include = ["shared"]
+sources = ["./skills/release-notes", "./skills/changelog"]
 
 [skillsets.minimal]
 title = "Minimal"
-groups = ["shared"]
+include = ["shared"]
 ```
 
-One process serves one skillset. With several declared, the command names it:
+One process serves one skillset. With several that can be served, the command names
+it:
 
 ```console
 $ skillsets-mcp serve --skillset writing
@@ -145,73 +133,73 @@ skillset minimal — 2 skills
 ```
 
 `check` resolves every declared skillset, so one command validates the whole file.
-When only one skillset is declared, `--skillset` is optional. When several are
-declared and the flag is missing:
+When only one skillset is left that nothing includes, `--skillset` is optional. When
+several can be served and the flag is missing:
 
 ```text
-error: several skillsets declared (minimal, writing) — pass --skillset
+error: several skillsets can be served (minimal, writing) — pass --skillset
 ```
+
+A skillset that others include is still servable on its own: `--skillset shared`
+serves only the shared skills.
 
 Use the flag as soon as there is a choice: the host configuration then states
 explicitly what the server serves.
 
 ## 5. Split the configuration across files
 
-Groups and skillsets may live in separate files. A project can use a mise-style
+Skillsets may live in separate files. A project can use a mise-style
 `.config/skillsets/` tree:
 
 ```text
 my-project/
-├── .config/
-│   └── skillsets/
-│       ├── config.toml
-│       └── conf.d/
-│           ├── 10-groups.toml
-│           ├── 20-writing.toml
-│           └── 30-minimal.toml
-└── skills/
-    └── release-notes/
-        └── SKILL.md
+└── .config/
+    └── skillsets/
+        ├── config.toml
+        └── conf.d/
+            ├── 10-shared.toml
+            ├── 20-writing.toml
+            └── 30-minimal.toml
 ```
 
 ```toml
-# .config/skillsets/conf.d/10-groups.toml — defined once
-[groups.shared]
+# .config/skillsets/conf.d/10-shared.toml — defined once
+[skillsets.shared]
 sources = ["acme/skill-library/skills/shared"]
-
-[groups.writing]
-groups = ["shared"]
-sources = ["./skills/release-notes"]
 ```
 
 ```toml
 # .config/skillsets/conf.d/20-writing.toml
 [skillsets.writing]
 title = "Writing"
-groups = ["writing"]
+include = ["shared"]
+sources = ["acme/skill-library/skills/writing"]
 ```
 
 ```toml
 # .config/skillsets/conf.d/30-minimal.toml
 [skillsets.minimal]
 title = "Minimal"
-groups = ["shared"]
+include = ["shared"]
 ```
+
+A relative local path resolves from the directory of the file that declares its
+skillset: from `conf.d/`, the project's `skills/release-notes` is
+`../../../skills/release-notes`. These fragments name git sources instead.
 
 All files merge into one configuration:
 
-- **Groups** join a single pool. Defining the same group in two files is an error, so a
-  group has exactly one definition and every reference is unambiguous.
 - **`[skillsets.<name>]`** may be declared in several files; the definition closest to
-  the project wins, and `check` lists the overridden ones.
-- **`[skillset]`** is the default skillset and follows the same closest-wins rule.
-- Files are merged closest first; inside one level, local variants are read first and
-  `conf.d/*.toml` loads in reverse alphabetical order (the alphabetically last file
-  wins).
+  the project wins, and `check` reports the overridden ones.
+- In short: `skillsets.local.toml` beats `skillsets.toml`, which beats
+  `.config/skillsets/config.toml` and its `conf.d/*.toml` fragments — among those the
+  alphabetically last file wins — which beat the same files in `~/.config/skillsets`.
+  Parent directories are not searched; the README's "Configuration discovery" lists
+  every file.
 
 The practical use is an overlay: commit the team's `skillsets.toml` and let each
-developer add `skillsets.local.toml` with extra groups or a different selection.
-Nothing needs to be forked.
+developer add `skillsets.local.toml` with extra skillsets or a closer definition of
+one. Nothing needs to be forked.
 
 ## 6. Sync once, serve offline
 
@@ -243,18 +231,17 @@ internal repository.
 Resolution is a small, predictable pipeline:
 
 1. Load and merge the configuration files.
-2. Select the skillset (`--skillset`, or the only declared one).
-3. Expand the selected groups: referenced groups first, then their own sources, each
-   group once.
+2. Select the skillset (`--skillset`, or the only one nothing includes).
+3. Expand it: the skillsets it includes first, then the skillset itself, each once.
 4. Resolve every source:
    - a local path is used as is, and a relative one is resolved from the directory of
-     the configuration file that declared the group;
+     the configuration file that declared the skillset;
    - a git source is read from the cache (never fetched here);
    - a source path with a `SKILL.md` is one skill;
    - a container is scanned up to three levels; a `SKILL.md` at a shallower level stops
      the scan below it, so the shallowest skill shadows a deeper one.
-5. Merge the skills by name. A name that appears twice is an error, unless it is the
-   same source providing it twice.
+5. Merge the skills by name. A name provided twice is an error, whether two sources or
+   one source listed twice provides it.
 
 A skillset that resolves to zero skills is an error too — an empty server is almost
 always a mistake, so it fails instead of starting silently.
@@ -275,8 +262,8 @@ it breaks down:
 | ------- | ----------------------------- | --------- |
 | Source of truth | a copy per project | the skill's own repository |
 | Updates | re-copy everywhere | one `sync` |
-| Enabling | every file present is active | a skillset selects groups |
-| Sharing | copy or symlink per project | one group definition, referenced by every skillset |
+| Enabling | every file present is active | a skillset selects sources |
+| Sharing | copy or symlink per project | one skillset definition, included by every skillset that needs it |
 | Subfolders | flat `<name>/SKILL.md`; nested trees need flattening | a repo subdirectory or a container scanned up to 3 levels |
 | Versions | whatever was copied | commits pinned in `skills.lock.toml` |
 | Overrides | edit the copy | `skillsets.local.toml` |
@@ -299,20 +286,21 @@ project selects from the same pool.
 
 ```toml
 # skillsets.toml — committed
-[groups.shared]
+[skillsets.shared]
 sources = ["acme/skill-library/skills/shared"]
 
-[skillset]
-groups = ["shared"]
+[skillsets.writing]
+include = ["shared"]
+sources = ["./skills/release-notes"]
 ```
 
 ```toml
 # skillsets.local.toml — not committed
-[groups.extra]
+[skillsets.extra]
 sources = ["./skills/local-experiments"]
 
 [skillsets.personal]
-groups = ["shared", "extra"]
+include = ["shared", "extra"]
 ```
 
 ### One configuration, several products
@@ -321,10 +309,14 @@ Declare one skillset per product and register one MCP server per skillset in the
 
 ```toml
 [skillsets.web]
-groups = ["shared", "web"]
+title = "Web"
+include = ["shared"]
+sources = ["acme/skill-library/skills/web"]
 
 [skillsets.docs]
-groups = ["shared", "docs"]
+title = "Docs"
+include = ["shared"]
+sources = ["acme/skill-library/skills/docs"]
 ```
 
 ### A monorepo with nested skill trees
@@ -332,17 +324,18 @@ groups = ["shared", "docs"]
 Point at the tree once; the container scan finds the skills:
 
 ```toml
-[groups.internal]
+[skillsets.internal]
 sources = ["./skills"]
 ```
 
 If two subtrees define the same skill name, the configuration fails and names both
-paths — rename one or split the groups instead of relying on an implicit order.
+paths — rename one, or point two skillsets at the subtrees and serve them separately
+instead of relying on an implicit order.
 
 ### Pinned external sources
 
 ```toml
-[groups.review]
+[skillsets.review]
 sources = [
   { path = "acme/skill-library/skills/review", ref = "v2.1.0" },
   { path = "acme/experimental-skills", optional = true },
@@ -357,13 +350,16 @@ machine reproduces the same content.
 | Message | Cause and fix |
 | ------- | ------------- |
 | `no configuration found — create …` | Run from the project root, or pass `--config <file>`. |
-| `several skillsets declared (…) — pass --skillset` | Add `--skillset <name>` to `serve` or `catalog`; `check` needs no flag. |
+| `several skillsets can be served (…) — pass --skillset` | Add `--skillset <name>` to `serve` or `catalog`; `check` needs no flag. |
 | `unknown skillset 'x' — declared: …` | The name is not declared; check the table key. |
+| `… skillset 'x': needs 'sources', 'include', or both` | The table is empty; add a `sources` or an `include` list. |
+| `…: unknown key(s): … — expected: skillsets` | The file carries a table other than `[skillsets.<name>]`; only those are read. |
+| `skillset 'x' includes unknown skillset(s) … — known: …` | `include` names a skillset no file declares; check the table key it spells. |
+| `skillset 'x' includes 'y' twice` | Name each skillset once in an `include` list. |
+| `skillsets form a cycle: a -> b -> a` | Remove the back-reference. |
 | `source '…' is not synced — run skillsets-mcp sync` | Run `sync`, or mark the source `optional = true`. |
-| `group 'x' is defined twice: …` | Two files define the same group; keep one definition and reference it. |
-| `groups form a cycle: a -> b -> a` | Remove the back-reference. |
-| `skill 'x' is provided by both … and …` | Two sources provide the same skill name; split the groups or rename one skill. |
-| `skillset 'x' resolved to 0 skills — run skillsets-mcp sync` | Nothing resolved: sync, check the paths, or check that the directories contain `SKILL.md`. |
+| `skill 'x' is provided by both … and …` | Two sources provide the same skill name; move one to a skillset the other does not include, or rename one skill. |
+| `skillset 'x' resolved to 0 skills — run skillsets-mcp sync` | Nothing resolved: sync, check the paths, or check that the directories contain `SKILL.md`. A skillset with only local sources drops the `— run …` part. |
 
 ## Next steps
 

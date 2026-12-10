@@ -33,7 +33,7 @@ mise test          # pytest with coverage
 
 ```bash
 # The single command a contributor should run before opening a PR:
-mise all           # runs test, lint, spell, format, format-md, docs
+mise all           # runs test, lint, typecheck, spell, format, format-md, docs
 
 # Individual steps (use these while iterating):
 mise lint          # ruff check --fix
