@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from skillsets_mcp import git
 from skillsets_mcp import sync as sync_module
 from skillsets_mcp.cache import source_dir
 from skillsets_mcp.errors import SyncError
-from skillsets_mcp.sources import GitSource, LocalSource
+from skillsets_mcp.sources import GitSource, LocalSource, parse_source
 from skillsets_mcp.sync import materialise, sync_sources
 
 SOURCE = GitSource(locator="owner/repo/skills/x", url="https://github.com/owner/repo.git", subdir="skills/x")
@@ -107,6 +108,22 @@ def test_sync_sources_separates_refs(tmp_path: Path, monkeypatch: pytest.MonkeyP
     result = sync_sources([first, second], tmp_path)
     assert calls == ["owner/repo/a", "owner/repo/b"]
     assert len(result.commits) == 2
+
+
+def test_sync_sources_locks_each_ref_of_one_repository_under_its_own_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tip and a pinned ref of one repository are two checkouts, so they cannot share a lock entry."""
+
+    def fake(source: GitSource, target: Path) -> str:
+        return f"commit-{source.ref or 'tip'}"
+
+    monkeypatch.setattr(sync_module, "materialise", fake)
+    tip = parse_source("owner/repo", where="conf")
+    pinned = [parse_source({"path": "owner/repo", "ref": ref}, where="conf") for ref in ("v1", "v2")]
+    result = sync_sources([tip, *pinned], tmp_path)
+    assert result.commits == {"owner/repo": "commit-tip", "owner/repo@v1": "commit-v1", "owner/repo@v2": "commit-v2"}
+    assert result.lock is not None
+    locked = tomllib.loads(result.lock.read_text(encoding="utf-8"))["sources"]
+    assert {name: entry["ref"] for name, entry in locked.items()} == {"owner/repo": "", "owner/repo@v1": "v1", "owner/repo@v2": "v2"}
 
 
 def test_sync_sources_optional_failure_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

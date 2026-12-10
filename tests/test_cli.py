@@ -15,16 +15,26 @@ import pytest
 
 from skillsets_mcp import __version__
 from skillsets_mcp import install as installer
+from skillsets_mcp.cache import source_dir
 from skillsets_mcp.cli import commands
 from skillsets_mcp.cli.app import app, main
 from skillsets_mcp.config import load_config
 from skillsets_mcp.errors import CatalogError, ConfigError, SyncError
-from skillsets_mcp.sources import SkillSource
+from skillsets_mcp.sources import GitSource, SkillSource
 from skillsets_mcp.sync import SyncResult
 
 WRITE = Callable[..., Path]
 #: What a git source that was never synced reports; `--list` shows the resolver's own words.
 UNSYNCED = "source 'https://github.com/acme/lib/skills' is not synced — run skillsets-mcp sync"
+
+
+TWO_REFS = """
+[skillsets.g]
+sources = [
+  { path = "acme/lib", ref = "v1" },
+  { path = "acme/lib", ref = "v2" },
+]
+"""
 
 
 class Recorder:
@@ -343,6 +353,29 @@ include = ["g"]
     run("check", "--config", str(path))
     err = capsys.readouterr().err
     assert "skipped optional" in err
+
+
+def test_check_lists_each_ref_of_one_repository_under_its_own_name(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
+    """Two refs of one repository are two checkouts, and the listing tells them apart."""
+    cache = tmp_path / "cache"
+    path, first, second = two_refs(tmp_path)
+    seed_checkout(cache, tmp_path, first, make_skill, "one")
+    seed_checkout(cache, tmp_path, second, make_skill, "two")
+    run("check", "--config", str(path), "--cache", str(cache))
+    out = capsys.readouterr().out
+    assert "  acme/lib@v1: 1 skills" in out
+    assert "  acme/lib@v2: 1 skills" in out
+    assert "skillset g — 2 skills" in out
+
+
+def test_check_names_both_refs_when_they_provide_one_skill(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
+    """One skill from two refs is a real collision; the message says which two, not only how many."""
+    cache = tmp_path / "cache"
+    path, first, second = two_refs(tmp_path)
+    for source in (first, second):
+        seed_checkout(cache, tmp_path, source, make_skill, "same")
+    run_fail("check", "--config", str(path), "--cache", str(cache))
+    assert "error: skill 'same' is provided by both acme/lib@v1 and acme/lib@v2" in capsys.readouterr().err
 
 
 def test_sync_reports_a_missing_configuration(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -778,7 +811,23 @@ include = ["all"]
     )
 
 
+def two_refs(tmp_path: Path) -> tuple[Path, GitSource, GitSource]:
+    """Write a configuration that pins one repository to two refs; return it and the two sources."""
+    path = write(tmp_path / "conf.toml", TWO_REFS)
+    first, second = load_config([path]).skillsets["g"].sources
+    assert isinstance(first, GitSource)
+    assert isinstance(second, GitSource)
+    return path, first, second
+
+
 def write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
     return path
+
+
+def seed_checkout(cache: Path, base: Path, source: GitSource, make_skill: WRITE, name: str) -> None:
+    """Make ``source`` look synced, holding one skill called ``name``."""
+    target = source_dir(cache, source)
+    (target / ".git").mkdir(parents=True)
+    make_skill((target / "skills" / name).relative_to(base).as_posix())

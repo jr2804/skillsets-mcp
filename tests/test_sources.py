@@ -91,9 +91,29 @@ def test_bare_name_is_local() -> None:
 def test_table_form() -> None:
     source = parse_source({"path": "owner/repo/skills/x", "ref": "dev", "optional": True}, where="conf")
     assert isinstance(source, GitSource)
+    assert source.locator == "owner/repo/skills/x@dev"
     assert source.ref == "dev"
     assert source.optional is True
     assert source.subdir == "skills/x"
+
+
+def test_table_ref_becomes_part_of_the_name() -> None:
+    """Every checkout needs a name of its own: the lock file and every message are keyed by it."""
+    url = parse_source({"path": "https://gitlab.example/tools/skills", "ref": "v1"}, where="conf")
+    ssh = parse_source({"path": "git@host:owner/repo.git", "ref": "v1"}, where="conf")
+    assert isinstance(url, GitSource)
+    assert url.locator == "https://gitlab.example/tools/skills@v1"
+    assert isinstance(ssh, GitSource)
+    assert ssh.locator == "git@host:owner/repo.git@v1"
+
+
+def test_a_ref_the_locator_already_spells_is_not_repeated() -> None:
+    inline = parse_source({"path": "owner/repo@v1"}, where="conf")
+    tree = parse_source({"path": "https://github.com/owner/repo/tree/v1/skills"}, where="conf")
+    assert isinstance(inline, GitSource)
+    assert inline.locator == "owner/repo@v1"
+    assert isinstance(tree, GitSource)
+    assert tree.locator == "https://github.com/owner/repo/tree/v1/skills"
 
 
 def test_table_unknown_key() -> None:

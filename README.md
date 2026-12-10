@@ -348,7 +348,9 @@ A source is one of:
 - a local path — absolute, `./`, `../` or `~/`; a relative path resolves from the
   directory of the configuration file that declares the skillset, so a committed
   `skillsets.toml` describes itself wherever the command runs
-- a table for options: `{ path = "…", ref = "…", optional = true }`
+- a table for options: `{ path = "…", ref = "…", optional = true }` — `sync`,
+  `catalog` and `check` name a source pinned this way `path@ref`, and so does
+  `skills.lock.toml`, the way the string form spells it
 
 If the path itself contains a `SKILL.md`, it is one skill; otherwise the directory is a
 container scanned up to three levels deep, and the shallowest `SKILL.md` shadows deeper
