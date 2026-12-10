@@ -22,6 +22,7 @@ Acts as simple long-term memory for the project.
 
 | Date | Decision | Rationale | Git ref |
 | ---- | -------- | --------- | ------- |
+| 2026-12-11 | Delete the tag `2026.12.1` instead of re-releasing it | Its release run pushed the tag and then failed at "Publish to PyPI", so the version never existed on PyPI or as a GitHub release, while every tag from `2026.12.2` on has both. Nothing can depend on a version that was never published, so the tag was dropped and the release list starts at `2026.12.2` | `-` |
 | 2026-12-11 | Run `typecheck` in CI's `quality` job | `mise all` ran ty, but the CI gate did not, so a type error surfaced only for a contributor who ran `all` locally. The job now runs lint, typecheck and spell | `9ffe037` |
 | 2026-12-11 | List the Pages artifact before deploying it | `deploy-pages` looks the artifact up by name the moment the upload returns, and three of 23 deploys were told `No artifacts named "github-pages-N" were found` for an artifact that existed. The workflow now repeats that lookup until it answers twice, and fails with its own message after two minutes | `9ffe037` |
 | 2026-12-11 | Attach only the build output to a release | `files: dist/*` picked up the one-byte `dist/.gitignore` that `uv build` leaves beside the archives, so every release carried it. The build step removes it first | `9ffe037` |
