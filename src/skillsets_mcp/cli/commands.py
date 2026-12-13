@@ -8,11 +8,12 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from skillsets_mcp import declaration
 from skillsets_mcp import install as installer
 from skillsets_mcp.cache import resolve_cache
 from skillsets_mcp.catalog import SourceReport, expand_skillsets, merge_reports, resolve_skillset, resolve_sources
 from skillsets_mcp.cli import args
-from skillsets_mcp.config import HIERARCHY, Config, config_paths, load_config
+from skillsets_mcp.config import Config, config_paths, load_config
 from skillsets_mcp.errors import ConfigError, SkillsetsError
 from skillsets_mcp.server import build_server
 from skillsets_mcp.sync import sync_sources
@@ -341,7 +342,7 @@ def _reason(config: Config, name: str, *, cache_root: Path) -> str | None:
 def _discovered(target: Path) -> bool:
     """Whether ``target`` is one of the files the discovery hierarchy reads."""
     resolved = target.resolve()
-    return any(path.resolve() == resolved for path in HIERARCHY.discover(cwd=Path.cwd(), home=Path.home()))
+    return any(path.resolve() == resolved for path in declaration.scope_files(Path.cwd(), Path.home()))
 
 
 def _warn_shadowed(loaded: Config) -> None:

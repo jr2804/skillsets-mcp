@@ -133,6 +133,7 @@ instead of cloning behind your back.
   - [6. Sync once, serve offline](#6-sync-once-serve-offline)
   - [Source syntax](#source-syntax)
 - [Configuration discovery](#configuration-discovery)
+- [Where a repository declares its skillsets](#where-a-repository-declares-its-skillsets)
 - [Install from a repository](#install-from-a-repository)
 - [Host configuration](#host-configuration)
 - [Commands](#commands)
@@ -372,6 +373,7 @@ for the application name `skillsets`. The usual files are:
 - `skillsets.toml` — shared project configuration, committed
 - `skillsets.local.toml` and the hidden `.skillsets.toml` / `.skillsets.local.toml` —
   personal overrides next to it, kept out of git
+- `skillsets/*.toml` — a project's own directory of skillsets, one file each
 - `.config/skillsets.toml` — a project configuration kept under `.config/`
 - `.config/skillsets/config.toml` + `.config/skillsets/conf.d/*.toml` — the project
   configuration directory
@@ -384,9 +386,53 @@ file wins. Parent directories and `/etc/skillsets` are not searched, and
 `XDG_CONFIG_HOME` is ignored: the user layer is always `~/.config/skillsets`. The
 package documents the full candidate list and knows which file a write belongs in.
 
+A repository that publishes its skillsets declares them in one of these places —
+[which one to pick is settled here](#where-a-repository-declares-its-skillsets) —
+and the same files answer for `install` and for plain discovery, so a repository
+is read as one configuration of itself.
+
 `--config` (repeatable) or `SKILLSETS_CONFIG` replaces discovery with the given files
 or directories; a directory expands to its `config.toml` and local variants, every
 sibling `*.toml`, and `conf.d/*.toml`, with the same reverse-alphabetical ordering.
+
+## Where a repository declares its skillsets
+
+A repository that publishes skillsets declares them once, in one of these places.
+They are all read, and where two of them declare the same skillset, the one
+higher in this list wins:
+
+| Spelling | For |
+| --- | --- |
+| `pyproject.toml` → `[tool.skillsets] configs` | naming the files outright; it replaces the spellings below |
+| `skillsets/*.toml` | many skillsets, one file each |
+| `skillsets.toml` | one or a few skillsets |
+| `.config/skillsets.toml` | a project that keeps its configuration under `.config/` |
+| `.config/skillsets/config.toml` + `conf.d/*.toml` | the configuration directory |
+
+**The recommendation: `skillsets.toml` for a repository with one or a few
+skillsets, `skillsets/` for many.** A template can only scaffold one default,
+and `skillsets.toml` is it: the smallest thing that works, in a file every
+surface already knows.
+
+`skillsets/` is one document split across files, not several documents: every
+`[skillsets.<name>]` table declared in any of them is declared once, and a name
+two files declare counts once — the closer file wins, and `check` reports the one
+it shadowed. So a repository that keeps both spellings is read as one
+configuration, and `install` publishes the same skillsets `catalog` lists inside
+the repository. The user's own layer (`~/.config/skillsets/`) sits below the
+project's declaration and applies on top of it.
+
+`[tool.skillsets] configs` is the explicit override: it names the files, and
+those files are the whole declaration. It must name files inside the repository
+— not directories, not a path that leaves it — and never a machine-local
+variant.
+
+A relative source resolves against the directory of the file that declares it:
+`skillsets/all.toml` says `../skills`, a root `skillsets.toml` says `./skills`.
+
+The machine-local variants — `name.local.toml`, `.name.toml`,
+`.name.local.toml` — are one machine's edits. Plain discovery reads them;
+`install` refuses to publish them.
 
 ## Install from a repository
 
@@ -430,16 +476,18 @@ yet — it is a hint, not an error. Both hints describe the file that was writte
 than the checkout it came from, and the fragment always spells out `--config`, because
 the client's working directory and home are not ours.
 
-The repository declares its layout the same way this project documents it: a
-`skillsets.toml`, a `skillsets/` directory, or a `.config/skillsets/` tree - or points at
-those from `[tool.skillsets] configs` in `pyproject.toml`. Every match of the winning
-pattern is read, and all of them merge into one configuration, so a `skillsets/`
-directory is one document split across files: each `[skillsets.<name>]` table declared
-anywhere in it is installed, and a name declared in two files counts once, the closer
-definition winning. Skillset names are configuration identity, and one installer run
-installs one merged view. Machine-local variants (`name.local.toml`, `.name.toml`,
-`.name.local.toml`) and a `configs` entry that leaves the repository are refused,
-because neither belongs to what the repository publishes.
+The repository declares its layout the way
+[every repository does](#where-a-repository-declares-its-skillsets): a
+`skillsets.toml`, a `skillsets/` directory, a `.config/skillsets/` tree - or the
+files named by `[tool.skillsets] configs` in `pyproject.toml`. Every one of
+those files is read and they merge into one configuration, so a `skillsets/`
+directory is one document split across files: each `[skillsets.<name>]` table
+declared anywhere in it is installed, and a name declared in two files counts
+once, the closer definition winning. Skillset names are configuration identity,
+and one installer run installs one merged view. Machine-local variants
+(`name.local.toml`, `.name.toml`, `.name.local.toml`) and a `configs` entry that
+leaves the repository are refused, because neither belongs to what the repository
+publishes.
 
 The argument is a `owner/repo` shorthand or a full URL, and a local directory also works
 when it is a git checkout, so a repository can be installed before it is pushed. A
@@ -604,6 +652,7 @@ skillsets-mcp/
 ├── src/skillsets_mcp/
 │   ├── __about__.py            # version metadata
 │   ├── config.py               # skillset tables over config_hierarchy
+│   ├── declaration.py          # which files a project declares its skillsets in
 │   ├── sources.py              # source syntax -> local/git sources
 │   ├── cache.py                # cache layout and skills.lock.toml
 │   ├── git.py                  # dulwich clone/fetch (no git executable)

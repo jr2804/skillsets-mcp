@@ -14,6 +14,7 @@ from skillsets_mcp import install as installer
 from skillsets_mcp import sources
 from skillsets_mcp.config import Config, Skillset, load_config
 from skillsets_mcp.errors import CatalogError, ConfigError
+from skillsets_mcp.sources import LocalSource
 
 CONFIG = """\
 [skillsets.base]
@@ -371,6 +372,16 @@ def test_probe_reads_a_skillsets_directory(tmp_path: Path) -> None:
     (root / "skillsets").mkdir()
     (root / "skillsets" / "one.toml").write_text(CONFIG, encoding="utf-8", newline="\n")
     assert installer.probe(str(root)).config_files == (root / "skillsets" / "one.toml",)
+
+
+def test_probe_merges_the_directory_and_the_single_file(tmp_path: Path) -> None:
+    """A repository that keeps both spellings is read once, and the closer definition wins."""
+    root = git_repo(tmp_path / "repo")
+    (root / "skillsets").mkdir()
+    (root / "skillsets" / "one.toml").write_text('[skillsets.base]\nsources = ["./skills"]\n', encoding="utf-8", newline="\n")
+    probe = installer.probe(str(root))
+    assert probe.config_files == (root / "skillsets" / "one.toml", root / "skillsets.toml")
+    assert isinstance(probe.config.skillsets["base"].sources[0], LocalSource)
 
 
 def test_probe_reads_the_dot_config_file(tmp_path: Path) -> None:

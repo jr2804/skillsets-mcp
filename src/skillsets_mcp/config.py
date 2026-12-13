@@ -8,20 +8,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from config_hierarchy import Hierarchy, HierarchyError, TableEntry, load
+from config_hierarchy import HierarchyError, TableEntry, load
 
+from skillsets_mcp import declaration
+from skillsets_mcp.declaration import HIERARCHY
 from skillsets_mcp.errors import ConfigError
 from skillsets_mcp.sources import SkillSource, parse_source
 
 CONFIG_ENV = "SKILLSETS_CONFIG"
 APP_NAME = "skillsets"
-
-HIERARCHY = Hierarchy.for_app(
-    APP_NAME,
-    system_root=None,
-    search_parents=False,
-    use_xdg=False,
-)
 
 #: The keys one ``[skillsets.<name>]`` table may carry.
 KEYS = frozenset({"sources", "include", "title", "description"})
@@ -122,8 +117,12 @@ def _missing(cwd: Path, home: Path) -> str:
 
 
 def discover_config(cwd: Path, home: Path) -> list[Path]:
-    """The project files, then the project config.toml + conf.d, then the global ones."""
-    return HIERARCHY.discover(cwd=cwd, home=home)
+    """The project declaration, then the global ones.
+
+    The project declaration is what `install` reads from a checkout, so both
+    surfaces see one configuration of a repository.
+    """
+    return declaration.scope_files(cwd, home)
 
 
 def load_config(paths: Sequence[Path]) -> Config:

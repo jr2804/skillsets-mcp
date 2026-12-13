@@ -1,22 +1,20 @@
 """Install a skillset configuration from a repository.
 
-A repository that wants to be installable keeps its configuration in the first
-place `skillsets-mcp` looks:
+A repository that wants to be installable declares its skillsets in one of the
+spellings `skillsets-mcp` reads — `pyproject.toml`'s `[tool.skillsets] configs`,
+`skillsets.toml`, a `skillsets/` directory, `.config/skillsets.toml` or the
+`.config/skillsets/` tree. `skillsets_mcp.declaration` resolves them, in one
+order that plain discovery uses as well, so a repository sees one configuration
+of itself.
 
-- `[tool.skillsets] configs = [...]` in `pyproject.toml`
-- `skillsets/*.toml`
-- `skillsets.toml`
-- `.config/skillsets.toml`
-- `.config/skillsets/config.toml` (plus its `conf.d/*.toml` drop-ins)
-
-`install` probes that order, renders the selected skillsets into one
+`install` reads those files, renders the selected skillsets into one
 self-contained file with every source pinned, and writes it to the discovery
 directory — so a user never has to edit TOML by hand.
 
-Machine-local variants are never probed: `name.local.toml`, `.name.toml` and
+Machine-local variants are never read: `name.local.toml`, `.name.toml` and
 `.name.local.toml` are one machine's overrides, not part of what a repository publishes.
-The three spellings are the hierarchy's own, so `_is_local` is the only place that knows
-them.
+The three spellings are the hierarchy's own, so `declaration.is_local` is the only place
+that knows them.
 """
 
 from __future__ import annotations
@@ -33,7 +31,7 @@ from contextlib import chdir
 from dataclasses import dataclass
 from pathlib import Path
 
-from skillsets_mcp import git
+from skillsets_mcp import declaration, git
 from skillsets_mcp.catalog import expand_skillsets, resolve_skillset
 from skillsets_mcp.config import Config, Skillset, load_config
 from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError
@@ -43,14 +41,8 @@ MARKER = "# Installed by skillsets-mcp"
 #: The repository label in a marker line, e.g. `acme/lib` from "from acme/lib@abc123.".
 _HEADER_OWNER = re.compile(r"^# Installed by skillsets-mcp from (.+?)(?:@| \(unpinned\))")
 PIN_COMMENT = "# Pinned to commits on purpose: a tag can be re-pointed, a commit cannot."
-CONFIG_FILES = (
-    "pyproject.toml",
-    "skillsets/*.toml",
-    "skillsets.toml",
-    ".config/skillsets.toml",
-    ".config/skillsets/config.toml",
-    ".config/skillsets/conf.d/*.toml",
-)
+#: The spellings a project may use to declare its skillsets, in the order they are read.
+CONFIG_FILES = declaration.SPELLINGS
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]+")
 _NAMESPACE = re.compile(r"^[A-Za-z0-9._-]+$")
 _LOCAL_URL = re.compile(r"^file://", re.IGNORECASE)
@@ -484,86 +476,12 @@ def _load(
 
 
 def _probe_files(root: Path) -> tuple[Path, ...]:
-    for pattern in CONFIG_FILES:
-        if pattern == "pyproject.toml":
-            found = _pyproject_configs(root)
-        elif pattern == ".config/skillsets/config.toml":
-            found = _config_and_dropins(root)
-        else:
-            found = _glob(root, pattern)
-        if found:
-            return found
-    return ()
+    """The files a checkout declares its skillsets in.
 
-
-def _config_and_dropins(root: Path) -> tuple[Path, ...]:
-    """`config.toml` and its `conf.d` drop-ins, in the order the hierarchy merges them."""
-    main = root / ".config" / "skillsets" / "config.toml"
-    present = (main,) if main.is_file() else ()
-    return (*present, *_glob(root, ".config/skillsets/conf.d/*.toml"))
-
-
-def _glob(root: Path, pattern: str) -> tuple[Path, ...]:
-    """The pattern's matches, minus machine-local variants — those are never installed."""
-    return tuple(path for path in sorted(root.glob(pattern)) if not _is_local(path))
-
-
-def _pyproject_configs(root: Path) -> tuple[Path, ...]:
-    pyproject = root / "pyproject.toml"
-    if not pyproject.is_file():
-        return ()
-    try:
-        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise ConfigError(f"{pyproject}: {exc}") from exc
-    table = data.get("tool", {}).get("skillsets")
-    if table is None:
-        return ()
-    configs = table.get("configs") if isinstance(table, dict) else None
-    if configs is None:
-        # No 'configs' means this project does not advertise its configuration here,
-        # so probing continues instead of failing on metadata a host project carries.
-        return ()
-    if not isinstance(configs, list) or not all(isinstance(entry, str) for entry in configs):
-        raise ConfigError(f"{pyproject}: [tool.skillsets] needs a list of paths in 'configs'")
-    files = tuple(root / entry for entry in configs)
-    _contained(pyproject, root, files)
-    missing = [str(path) for path in files if not path.is_file()]
-    if missing:
-        raise ConfigError(f"{pyproject}: [tool.skillsets] names missing file(s): {', '.join(missing)}")
-    local = [str(path) for path in files if _is_local(path)]
-    if local:
-        raise ConfigError(
-            f"{pyproject}: [tool.skillsets] names machine-local file(s): {', '.join(local)}"
-            " — a published configuration must not point at one machine's overrides",
-        )
-    return files
-
-
-def _is_local(path: Path) -> bool:
-    """Whether a file is one of the hierarchy's machine-local variants.
-
-    A shared `name.toml` is outranked by `name.local.toml`, `.name.toml` and
-    `.name.local.toml`. Those are one machine's edits: installing them would publish
-    somebody's overrides, and probing them next to the shared file would report the same
-    skillset twice.
+    The same resolution plain discovery uses, minus the machine-local variants:
+    installing one would publish an author's overrides.
     """
-    return path.name.startswith(".") or path.name.endswith(".local.toml")
-
-
-def _contained(pyproject: Path, root: Path, files: tuple[Path, ...]) -> None:
-    """Refuse a `configs` entry that leaves the repository.
-
-    The probe reads what a repository advertises, so an entry like `../elsewhere.toml`
-    would make the tool read a file the checkout does not own. Sources are checked the
-    same way when they are rendered; this is the earlier, cheaper check.
-    """
-    base = root.resolve()
-    for path in files:
-        if not path.resolve().is_relative_to(base):
-            raise ConfigError(
-                f"{pyproject}: [tool.skillsets] names {path} outside the repository — an installable configuration may only use paths inside it",
-            )
+    return declaration.project_files(root, include_local=False)
 
 
 def _render_skillset(item: Skillset, *, prefix: str, found: Probe, pin: str | None) -> list[str]:

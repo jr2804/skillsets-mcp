@@ -16,6 +16,7 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | Package source root    | `src/skillsets_mcp/`  | `__init__.py`, `__about__.py` (version)         |
 | CLI entry points       | `src/skillsets_mcp/cli/`            | `app.py` (Cyclopts app), `args.py`, `commands.py` |
 | Configuration loader   | `src/skillsets_mcp/config.py`                                   | `CONFIG_ENV`, `HIERARCHY`, `config_paths`, `discover_config`, `load_config` (delegating to the external `config_hierarchy` package) |
+| Declaration resolution | `src/skillsets_mcp/declaration.py`                             | `HIERARCHY`, `SPELLINGS`, `advertised_files`, `directory_files`, `project_files`, `scope_files`, `is_local` — the only place that knows which files a project declares its skillsets in |
 | Source parsing         | `src/skillsets_mcp/sources.py`                                  | `parse_source`, `GitSource`, `LocalSource`     |
 | Cache and lock         | `src/skillsets_mcp/cache.py`                                    | `CACHE_ENV`, `LOCK_NAME`, `source_dir`, `write_lock` |
 | Git access             | `src/skillsets_mcp/git.py`                                      | `clone`, `update`, `head`, `origin`, `tag_at_head` (dulwich) |

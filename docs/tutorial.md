@@ -282,6 +282,44 @@ project selects from the same pool.
 
 ## Recipes
 
+### Where a repository declares its skillsets
+
+A repository that publishes skillsets declares them once. The spellings, in the
+order they are read:
+
+```text
+pyproject.toml     [tool.skillsets] configs = [...]   names the files outright
+skillsets/*.toml   many skillsets, one file each
+skillsets.toml     one or a few skillsets
+.config/skillsets.toml
+.config/skillsets/config.toml + conf.d/*.toml
+```
+
+`skillsets.toml` is the default to scaffold: it is the smallest thing that works,
+in a file every surface already reads. `skillsets/` is for a repository with many
+skillsets — one file each, so a reviewer reads one skillset at a time.
+
+Every file that exists is read, and they merge into one configuration, so a
+`skillsets/` directory is one document split across files: a name two files
+declare counts once, the closer file winning, and `check` reports the one it
+shadowed. `install` publishes exactly what `catalog` lists inside the repository.
+
+`[tool.skillsets] configs` is the explicit override — it names the files, and
+those files are the whole declaration:
+
+```toml
+[tool.skillsets]
+configs = ["skillsets/base.toml", "skillsets/writing.toml"]
+```
+
+It must name files inside the repository, never a machine-local variant
+(`name.local.toml`, `.name.toml`, `.name.local.toml`) — those are one machine's
+edits, and `install` refuses to publish them.
+
+A relative source resolves against the directory of the file that declares it, so
+`skillsets/all.toml` says `../skills` while a root `skillsets.toml` says
+`./skills`.
+
 ### A shared baseline with personal extras
 
 ```toml

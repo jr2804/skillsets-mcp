@@ -134,6 +134,33 @@ def test_catalog_uses_the_configuration_discovered_from_the_working_directory(
     assert "skillset test — 3 skills" in capsys.readouterr().out
 
 
+def test_catalog_uses_a_skillsets_directory_in_the_working_directory(
+    tmp_path: Path, skills_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A project that splits its skillsets across a directory needs no `--config`."""
+    project = tmp_path / "project"
+    (project / "skillsets").mkdir(parents=True)
+    write(project / "skillsets" / "test.toml", config_text(skills_root))
+    monkeypatch.chdir(project)
+    run("catalog")
+    assert "skillset test — 3 skills" in capsys.readouterr().out
+
+
+def test_catalog_merges_the_directory_and_the_single_file(
+    tmp_path: Path, skills_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A project that keeps both spellings is read once, and the closer definition wins."""
+    project = tmp_path / "project"
+    (project / "skillsets").mkdir(parents=True)
+    write(project / "skillsets" / "test.toml", config_text(skills_root))
+    write(project / "skillsets.toml", '[skillsets.test]\nsources = ["."]\n')
+    monkeypatch.chdir(project)
+    run("catalog")
+    captured = capsys.readouterr()
+    assert "skillset test — 3 skills" in captured.out
+    assert "is shadowed by a closer definition" in captured.err
+
+
 def test_catalog_warns_about_a_shadowed_definition(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     first = write(tmp_path / "a.toml", config_text(skills_root))
     second = write(tmp_path / "b.toml", '[skillsets.test]\nsources = ["."]\n')

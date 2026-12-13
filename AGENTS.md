@@ -108,6 +108,11 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    definition of a `[skillsets.<name>]` table replaces farther ones whole (they are
    never parsed). The `include` order, then the `sources` order, decides the list
    order.
+   `src/skillsets_mcp/declaration.py` is the only place that knows which files a
+   project declares its skillsets in, and both surfaces use it — `install` reads a
+   checkout through it, plain discovery reads the working directory through it — so
+   a repository is read as one configuration of itself (`.agents/HISTORY.md`,
+   2026-12-13).
    A skillset resolves the skillsets it includes first (each once, so diamonds are
    fine), then its own sources. Inside one container the shallowest `SKILL.md` shadows
    deeper ones (npx `skills` semantics); a skill name provided twice — by two sources
