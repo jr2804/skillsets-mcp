@@ -92,25 +92,6 @@ def test_catalog_needs_a_choice_between_roots(tmp_path: Path, skills_root: Path,
     assert "several skillsets can be served (large, small)" in capsys.readouterr().err
 
 
-def multi_config(skills_root: Path) -> str:
-    return f"""
-[skillsets.shared]
-sources = ["{(skills_root / "base").as_posix()}"]
-
-[skillsets.alpha]
-sources = ["{(skills_root / "alpha").as_posix()}"]
-
-[skillsets.beta]
-sources = ["{(skills_root / "beta").as_posix()}"]
-
-[skillsets.small]
-include = ["shared", "alpha"]
-
-[skillsets.large]
-include = ["shared", "alpha", "beta"]
-"""
-
-
 def test_catalog_rejects_a_missing_configuration(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     run_fail("catalog", "--config", str(tmp_path / "absent.toml"))
     assert "error: config path does not exist" in capsys.readouterr().err
@@ -403,6 +384,111 @@ def test_check_names_both_refs_when_they_provide_one_skill(tmp_path: Path, make_
         seed_checkout(cache, tmp_path, source, make_skill, "same")
     run_fail("check", "--config", str(path), "--cache", str(cache))
     assert "error: skill 'same' is provided by both acme/lib@v1 and acme/lib@v2" in capsys.readouterr().err
+
+
+def test_validate_accepts_a_clean_declaration(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = write(tmp_path / "conf.toml", config_text(skills_root))
+    run("validate", "--config", str(path))
+    out = capsys.readouterr().out
+    assert "1 skillset(s) from 1 file(s)" in out
+    assert "skillset test — 3 skills" in out
+
+
+def test_validate_refuses_a_source_outside_the_repository(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = write(tmp_path / "conf.toml", '[skillsets.test]\nsources = ["/etc"]\n')
+    run_fail("validate", "--config", str(path))
+    assert "is outside" in capsys.readouterr().err
+
+
+def test_validate_reports_a_source_that_does_not_exist(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = write(tmp_path / "conf.toml", f'[skillsets.test]\nsources = ["{(tmp_path / "absent").as_posix()}"]\n')
+    run_fail("validate", "--config", str(path))
+    assert "does not exist" in capsys.readouterr().err
+
+
+def test_validate_skips_a_git_source(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A git source needs a checkout, so it is reported as not checked — and the rest still is."""
+    path = write(tmp_path / "conf.toml", '[skillsets.test]\nsources = ["acme/lib/skills"]\n')
+    run("validate", "--config", str(path))
+    captured = capsys.readouterr()
+    assert "not checked without a cache" in captured.err
+    assert "not every source could be read" in captured.out
+
+
+def test_validate_checks_one_skillset(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = write(tmp_path / "conf.toml", multi_config(skills_root))
+    run("validate", "--config", str(path), "--skillset", "small")
+    out = capsys.readouterr().out
+    assert "skillset small — 2 skills" in out
+    assert "skillset large" not in out
+
+
+def test_validate_rejects_an_unknown_skillset(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = write(tmp_path / "conf.toml", multi_config(skills_root))
+    run_fail("validate", "--config", str(path), "--skillset", "nope")
+    assert "unknown skillset 'nope'" in capsys.readouterr().err
+
+
+def multi_config(skills_root: Path) -> str:
+    return f"""
+[skillsets.shared]
+sources = ["{(skills_root / "base").as_posix()}"]
+
+[skillsets.alpha]
+sources = ["{(skills_root / "alpha").as_posix()}"]
+
+[skillsets.beta]
+sources = ["{(skills_root / "beta").as_posix()}"]
+
+[skillsets.small]
+include = ["shared", "alpha"]
+
+[skillsets.large]
+include = ["shared", "alpha", "beta"]
+"""
+
+
+def test_validate_reports_a_skill_name_provided_twice(tmp_path: Path, make_skill: WRITE, capsys: pytest.CaptureFixture[str]) -> None:
+    make_skill("one/same")
+    text = """
+[skillsets.first]
+sources = ["./one"]
+
+[skillsets.second]
+sources = ["./one"]
+
+[skillsets.both]
+include = ["first", "second"]
+"""
+    path = write(tmp_path / "conf.toml", text)
+    run_fail("validate", "--config", str(path))
+    assert "provided twice" in capsys.readouterr().err
+
+
+def test_validate_skillsets_is_the_same_command(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The command answers to the name the issue gives it, too."""
+    path = write(tmp_path / "conf.toml", config_text(skills_root))
+    run("validate-skillsets", "--config", str(path))
+    assert "skillset test — 3 skills" in capsys.readouterr().out
+
+
+def test_validate_refuses_an_unknown_key(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The schema of a table is the loader's business, and it refuses it before anything else."""
+    path = write(tmp_path / "conf.toml", '[skillsets.test]\nsources = ["."]\ncolour = "red"\n')
+    run_fail("validate", "--config", str(path))
+    assert "unknown key(s): colour" in capsys.readouterr().err
+
+
+def test_validate_refuses_an_unknown_include(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = write(tmp_path / "conf.toml", '[skillsets.test]\ninclude = ["absent"]\n')
+    run_fail("validate", "--config", str(path))
+    assert "includes unknown skillset(s) absent" in capsys.readouterr().err
+
+
+def test_validate_refuses_a_cycle(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = write(tmp_path / "conf.toml", '[skillsets.first]\ninclude = ["second"]\n\n[skillsets.second]\ninclude = ["first"]\n')
+    run_fail("validate", "--config", str(path))
+    assert "form a cycle" in capsys.readouterr().err
 
 
 def test_sync_reports_a_missing_configuration(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

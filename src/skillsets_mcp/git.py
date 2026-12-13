@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import io
+import os
 import re
 from pathlib import Path
 
 from dulwich import porcelain
+from dulwich.errors import NotGitRepository
 from dulwich.repo import Repo
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -94,6 +96,25 @@ def _treeish(repo: Repo, ref: str | None) -> bytes:
         if candidate.encode() in refs:
             return candidate.encode()
     return ref.encode()
+
+
+def repo_root(path: Path) -> Path | None:
+    """The working tree of the repository holding ``path``, or ``None`` when there is none.
+
+    A declaration publishes paths, and those paths have to stay inside the
+    repository that publishes them. Finding that repository needs the working
+    tree, so it is looked up here — with dulwich, never with a git executable.
+    """
+    try:
+        repo = Repo.discover(str(path))
+    except NotGitRepository:
+        return None
+    try:
+        if repo.bare:
+            return None
+        return Path(os.path.realpath(repo.path))
+    finally:
+        repo.close()
 
 
 def is_sha(ref: str) -> bool:

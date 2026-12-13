@@ -594,6 +594,7 @@ the same content, one file at a time.
 | `serve`                      | Serve a skillset (`--skillset`) over stdio (default) or `--transport http` |
 | `catalog`                    | List a skillset's (`--skillset`) skills, in order |
 | `check`                      | Validate every declared skillset |
+| `validate`                  | Check the declaration alone — no cache, no network (`--skillset`) |
 | `sync`                       | Fetch the git sources and write the lock file              |
 | `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--json`, `--skillset`, `--namespace`, `--to`, `--pin`, `--ref`, `--force`) |
 
@@ -601,6 +602,14 @@ the same content, one file at a time.
 optional ones, invalid skills, duplicate names, skillsets that fail, shadowed
 definitions and skillsets that resolve to zero skills — and exits 1 when anything is
 wrong.
+
+`validate` (also spelled `validate-skillsets`) checks the declaration without
+resolving it — no cache, no network, nothing fetched. It refuses a local source that
+leaves the repository it is published from, a source that does not exist, and a skill
+name that two sources of one closure provide. The schema of a table and the shape of
+the include graph are refused earlier, by the loader, so both commands report them the
+same way. A repository that publishes skillsets can therefore gate its own
+declaration in CI, where nothing has been synced.
 
 Shell completion (after the command is on your `PATH`):
 
@@ -717,6 +726,10 @@ gate. A failure there is real and worth acting on: the job did have a runner.
 
 Put `[skip release]` in the last commit message to suppress the release path: no tag is
 cut and no GitHub release is published.
+
+A repository that publishes skillsets can gate its own declaration in the same place:
+`skillsets-mcp validate` needs no cache and no network, so it runs on a fresh
+checkout.
 
 The release notes use the `OPENROUTER_API_KEY` repository secret (or the `pypi`
 environment secret). Without it — or when the request fails — the workflow falls back

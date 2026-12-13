@@ -19,6 +19,10 @@ SkillsetOption = Annotated[
     str | None,
     Parameter(name="--skillset", help="Skillset to serve or list; defaults to the only declared one."),
 ]
+ValidateSkillsetOption = Annotated[
+    str | None,
+    Parameter(name="--skillset", help="Skillset to check; every declared skillset by default."),
+]
 InstallTarget = Annotated[
     Path | None,
     Parameter(

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from skillsets_mcp import declaration
 from skillsets_mcp import install as installer
+from skillsets_mcp import validate as validator
 from skillsets_mcp.cache import resolve_cache
 from skillsets_mcp.catalog import SourceReport, expand_skillsets, merge_reports, resolve_skillset, resolve_sources
 from skillsets_mcp.cli import args
@@ -73,6 +74,52 @@ def check(*, config: args.ConfigOption = None, cache: args.CacheOption = None) -
     if problems:
         for problem in dict.fromkeys(problems):
             print(f"error: {problem}", file=sys.stderr)
+        raise SystemExit(1)
+
+
+def validate(
+    *,
+    config: args.ConfigOption = None,
+    skillset: args.ValidateSkillsetOption = None,
+) -> None:
+    """Check the declaration alone: no cache, no network.
+
+    The schema of every table and the shape of the include graph are the
+    loader's business — a bad one is refused before this runs. What is left is
+    what the declaration alone can answer: a local source that leaves the
+    repository, one that does not exist, and a skill name that two sources of
+    one closure provide.
+    """
+    try:
+        loaded = load_config(config_paths(config))
+        names = [loaded.select(skillset).name] if skillset is not None else sorted(loaded.skillsets)
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    _warn_shadowed(loaded)
+    report = validator.validate(
+        loaded,
+        names,
+        root=validator.repository_root(Path.cwd()),
+        home=Path.home(),
+    )
+    print(f"{len(names)} skillset(s) from {len(loaded.files)} file(s)")
+    for name in validator.members(loaded, names):
+        declared = loaded.skillsets[name]
+        print(f"skillset {name} (from {declared.path}) — {len(declared.sources)} source(s)")
+        for source in report.reports[name]:
+            if source.skipped is not None:
+                print(f"  skipped {source.source.locator}: {source.skipped}", file=sys.stderr)
+            else:
+                print(f"  {source.source.locator}: {len(source.skills)} skills")
+    for name in names:
+        count = report.counts.get(name, 0)
+        if name in report.partial:
+            print(f"skillset {name} — {count} skills found (not every source could be read)")
+        else:
+            print(f"skillset {name} — {count} skills")
+    if report.findings:
+        for finding in report.findings:
+            print(f"error: {finding.message}", file=sys.stderr)
         raise SystemExit(1)
 
 

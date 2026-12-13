@@ -136,13 +136,14 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    model but must not import the server, so the catalog stays testable without one;
    `config.py` is plain policy and imports neither.
 7. **The CLI surface is a contract.** Commands `serve`, `catalog`, `check`,
-   `sync`, `install`, their option spellings, the discovery order above, `--skillset`,
+   `validate` (alias `validate-skillsets`), `sync`, `install`, their option spellings, the discovery order above, `--skillset`,
    `--to`/`--pin`/`--ref`/`--list`/`--json`/`--force`/`--namespace` for `install`, `--config`/
    `SKILLSETS_CONFIG`, `--cache`/`SKILLSETS_CACHE`, and exit code 1 on any error stay
    stable unless the change is deliberate. Bare invocation prints help and exits 0
    (Cyclopts; `tests/test_cli.py` pins the exit codes). `install` names every table
    it writes `<owner>-<repo>-<skillset>` (`<namespace>-<skillset>` with
-   `--namespace`), the skillsets it includes too.
+   `--namespace`), the skillsets it includes too. `validate` checks the declaration
+   alone — no cache, no network; `check` resolves the sources against the cache.
 8. **100 % coverage is the gate.** `mise test` (= `uv run pytest`) fails below 100 %,
    so every new behaviour needs a test; a focused run needs `--no-cov`.
 9. **Windows fixtures use `newline="\n"`.** CRLF breaks the exact-output asserts.
