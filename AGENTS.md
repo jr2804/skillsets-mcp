@@ -158,10 +158,12 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
     release; use it for a commit that must not cut a version.
 13. **Python 3.14 is the floor.** `requires-python = ">=3.14"`; CI tests 3.14 and
     3.15-dev on Linux and Windows on every push. macOS is covered by a nightly
-    workflow (`macos.yml`), not the per-push gate: GitHub's arm64 pool regularly
-    never assigns a runner, and the resulting `cancelled` job with `steps: []` fails
-    the whole run for an infrastructure hiccup no commit caused. Go through
-    `uv`/`mise` (`.python-version` selects 3.14), not the system interpreter.
+    workflow (`macos.yml`) on `macos-15-intel`, not the per-push gate: GitHub's
+    arm64 `macos-latest` pool regularly never assigns a runner, and the resulting
+    `cancelled` job with `steps: []` fails the whole run for an infrastructure
+    hiccup no commit caused. A manual dispatch may select `macos-latest` to exercise
+    arm64. Go through `uv`/`mise` (`.python-version` selects 3.14), not the system
+    interpreter.
 14. **Keep CI actions on Node 24 majors.** `jdx/mise-action@v5`, `actions/checkout@v7`,
     `actions/setup-python@v7`, `actions/configure-pages@v6`,
     `actions/upload-pages-artifact@v5` — the template still pins the Node 20 era, so

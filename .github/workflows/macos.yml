@@ -1,11 +1,12 @@
 name: macos
 
-# macOS runs on its own schedule rather than on every push. `macos-latest` is the
-# arm64 pool, and GitHub regularly fails to assign a runner to it: the job sits
-# queued for ~15 minutes and is then cancelled with `steps: []` — a job that never
-# ran a single command. On a per-push trigger that fails the run and mails the owner
-# for something no commit caused, so the coverage moved here, where a starved run is
-# one nightly red mark instead of a failure on every push.
+# macOS runs on its own schedule rather than on every push. The nightly uses
+# `macos-15-intel`, whose pool is reliably assigned. `macos-latest` is the arm64
+# pool, and GitHub regularly fails to assign a runner to it: the job sits queued
+# for ~15 minutes and is then cancelled with `steps: []` — a job that never ran a
+# single command. A cancelled job fails the run even when it never started, so
+# arm64 is left to a manual dispatch, where a starved run is requested rather than
+# an alert no commit caused.
 #
 # A failure here does mean real breakage on macOS: the job had a runner.
 
@@ -14,6 +15,15 @@ on:
   # 04:17 UTC — off the hour, so it does not queue behind everyone's cron.
   - cron: "17 4 * * *"
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label
+        required: false
+        default: macos-15-intel
+        type: choice
+        options:
+        - macos-15-intel
+        - macos-latest
 
 permissions:
   contents: read
@@ -27,7 +37,8 @@ jobs:
         - "3.14"
         - "3.15-dev"
 
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 30
     continue-on-error: ${{ matrix.python-version == '3.15-dev' }}
 
     steps:

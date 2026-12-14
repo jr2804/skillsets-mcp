@@ -709,18 +709,18 @@ GitHub Actions runs on every push and PR, with macOS on a nightly schedule:
 The test matrix runs with `fail-fast: false`, so a failure on one platform never
 cancels the other cells: every job reports its own result rather than "cancelled".
 
-**macOS is not part of the per-push gate.** `macos-latest` is GitHub's arm64 pool, and
-it regularly fails to hand out a runner: the job queues for about fifteen minutes and
-is then cancelled with `steps: []` — it never ran a single command. That cancelled job
-fails the whole run, so every push risked a red `ci` and an alert mail for an
-infrastructure hiccup no commit caused. macOS now runs in `macos.yml` at 04:17 UTC
-daily (and on demand), where a starved run is one nightly red mark instead of a broken
-gate. A failure there is real and worth acting on: the job did have a runner.
+**macOS is not part of the per-push gate.** The arm64 `macos-latest` pool regularly
+fails to hand out a runner: the job queues for about fifteen minutes and is then
+cancelled with `steps: []` — it never ran a single command. That cancelled job fails
+the whole run, and the nightly schedule was hit by the same stall on 2026-12-14. The
+nightly now runs on `macos-15-intel`, whose pool is assigned reliably; a manual
+dispatch can still select `macos-latest` to exercise arm64. A failure on a job that
+did get a runner is real and worth acting on.
 
 | Workflow | Triggers | Jobs |
 |----------|----------|------|
 | **CI** (`ci.yml`) | push, PR to main | quality (ruff, ty, codespell) + test matrix (3.14, 3.15-dev on Linux/Windows; `fail-fast: false`) + docs build |
-| **macOS** (`macos.yml`) | nightly 04:17 UTC, manual | test matrix (3.14, 3.15-dev) on `macos-latest` |
+| **macOS** (`macos.yml`) | nightly 04:17 UTC, manual | test matrix (3.14, 3.15-dev) on `macos-15-intel`; `macos-latest` (arm64) by manual choice |
 | **Docs** (`docs.yml`) | push to main (docs, README, `zensical.toml`) | builds the Zensical site and deploys it to <https://jr2804.github.io/skillsets-mcp/> |
 | **Release** (`release.yml`) | push to main | computes the next calendar version (`YYYY.MM.N`), tags the commit, builds the package, and publishes a GitHub release with the artifacts and notes written from the commit log by `openrouter/free` (OpenRouter) |
 

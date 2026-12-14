@@ -83,7 +83,8 @@ jobs:
     # macOS is deliberately absent: the arm64 pool GitHub uses for `macos-latest`
     # routinely fails to hand out a runner, and a starved job is cancelled with
     # `steps: []`, failing the run and mailing the owner for an infrastructure
-    # hiccup no commit caused. It runs nightly instead — see macos.yml.
+    # hiccup no commit caused. It runs nightly on an Intel runner instead — see
+    # macos.yml.
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.python-version == '3.15-dev' }}
 
