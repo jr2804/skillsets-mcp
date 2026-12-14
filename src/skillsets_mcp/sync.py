@@ -60,4 +60,5 @@ def materialise(source: GitSource, target: Path) -> str:
     except git.GitError as exc:
         if created:
             shutil.rmtree(target, ignore_errors=True)
-        raise SyncError(f"cannot {'clone' if created else 'fetch'} {source.url}: {exc}") from exc
+            raise SyncError(f"cannot clone {source.url}: {exc}") from exc
+        raise SyncError(f"cannot fetch {source.url}: {exc} (cache entry {target}; remove it and run sync again)") from exc

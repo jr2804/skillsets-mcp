@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from dulwich import porcelain
+from dulwich.refs import Ref
 from dulwich.repo import Repo
 
 from skillsets_mcp import git
@@ -75,6 +77,47 @@ def test_update_fetches_and_checks_out_the_new_tip(tmp_path: Path) -> None:
     assert (target / "a.txt").read_text(encoding="utf-8") == "two"
 
 
+def test_update_asks_only_for_the_tracked_ref(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "source"
+    init_repo(source)
+    target = tmp_path / "target"
+    git.clone(str(source), target)
+    second = commit_change(source, "two")
+    seen: list[list[bytes]] = []
+    original = git.get_transport_and_path
+
+    class SpyClient:
+        def __init__(self, inner: Any) -> None:
+            self.inner = inner
+
+        def fetch(self, path: bytes, repo: Repo, *, determine_wants: Any, depth: int | None = None) -> Any:
+            def spy(refs: dict[bytes, bytes], d: int | None = None) -> list[bytes]:
+                seen.append(determine_wants({**refs, b"refs/heads/other": b"f" * 40}, d))
+                return determine_wants(refs, d)
+
+            return self.inner.fetch(path, repo, determine_wants=spy, depth=depth)
+
+    def wrap(location: str, **kwargs: Any) -> tuple[SpyClient, str]:
+        client, path = original(location, **kwargs)
+        return SpyClient(client), path
+
+    monkeypatch.setattr(git, "get_transport_and_path", wrap)
+    assert git.update(target) == second.decode()
+    assert seen == [[second]]
+
+
+def test_update_checks_out_a_branch(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    init_repo(source)
+    target = tmp_path / "target"
+    git.clone(str(source), target)
+    second = commit_change(source, "two")
+    with Repo(str(source)) as repo:
+        branch = repo.refs.follow(Ref(b"HEAD"))[0][-1].decode().removeprefix("refs/heads/")
+    assert git.update(target, ref=branch) == second.decode()
+    assert (target / "a.txt").read_text(encoding="utf-8") == "two"
+
+
 def test_update_checks_out_a_tag(tmp_path: Path) -> None:
     source = tmp_path / "source"
     init_repo(source)
@@ -108,8 +151,34 @@ def test_update_rejects_an_unknown_ref(tmp_path: Path) -> None:
     init_repo(source)
     target = tmp_path / "target"
     git.clone(str(source), target)
-    with pytest.raises(git.GitError):
+    with pytest.raises(git.GitError, match="ref 'nope' was not found on origin"):
         git.update(target, ref="nope")
+
+
+def test_update_rejects_a_remote_without_head(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "source"
+    init_repo(source)
+    target = tmp_path / "target"
+    git.clone(str(source), target)
+
+    class NoHead:
+        @staticmethod
+        def fetch(path: bytes, repo: Repo, *, determine_wants: Any, depth: int | None = None) -> Any:
+            return determine_wants({b"refs/heads/main": b"a" * 40}, depth)
+
+    def wrap(_location: str, **kwargs: Any) -> tuple[NoHead, str]:
+        return NoHead(), "origin"
+
+    monkeypatch.setattr(git, "get_transport_and_path", wrap)
+    with pytest.raises(git.GitError, match="origin does not advertise HEAD"):
+        git.update(target)
+
+
+def test_treeish_falls_back_to_an_unknown_ref(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    init_repo(source)
+    with Repo(str(source)) as repo:
+        assert git._treeish(repo, "nope") == b"nope"
 
 
 def test_update_rejects_a_plain_directory(tmp_path: Path) -> None:

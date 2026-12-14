@@ -66,8 +66,11 @@ def test_materialise_keeps_a_checkout_when_the_fetch_fails(tmp_path: Path, monke
     monkeypatch.setattr(sync_module.git, "update", fail)
     target = tmp_path / "repo"
     (target / ".git").mkdir(parents=True)
-    with pytest.raises(SyncError, match="cannot fetch https://github.com/owner/repo.git: offline"):
+    with pytest.raises(SyncError) as caught:
         materialise(SOURCE, target)
+    message = str(caught.value)
+    assert message.startswith("cannot fetch https://github.com/owner/repo.git: offline")
+    assert f"(cache entry {target}; remove it and run sync again)" in message
     assert target.exists()
 
 
