@@ -11,8 +11,8 @@ CONFIG_ENV = "SKILLSETS_CONFIG"
 CACHE_ENV = "SKILLSETS_CACHE"
 
 ConfigOption = Annotated[
-    list[Path] | None,
-    Parameter(name="--config", help="Configuration file or directory; repeatable. Uses the discovered hierarchy when omitted."),
+    list[str] | None,
+    Parameter(name="--config", help="Configuration file, directory or remote source; repeatable. Uses the discovered hierarchy when omitted."),
 ]
 CacheOption = Annotated[Path | None, Parameter(name="--cache", help="Cache directory for synced sources.")]
 SkillsetOption = Annotated[
