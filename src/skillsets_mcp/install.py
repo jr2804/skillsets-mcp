@@ -26,7 +26,7 @@ import shutil
 import stat
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import chdir
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,7 +35,7 @@ from skillsets_mcp import declaration, git
 from skillsets_mcp.catalog import expand_skillsets, resolve_skillset
 from skillsets_mcp.config import Config, Skillset, load_config
 from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError
-from skillsets_mcp.sources import GitSource, LocalSource, SkillSource, parse_source
+from skillsets_mcp.sources import Backend, GitSource, LocalSource, SkillSource, conventional_root, parse_source
 
 MARKER = "# Installed by skillsets-mcp"
 #: The repository label in a marker line, e.g. `acme/lib` from "from acme/lib@abc123.".
@@ -190,7 +190,7 @@ def probe(repo: str, *, ref: str | None = None) -> Probe:
             raise ConfigError(f"{root} is not a git checkout — install needs one: {exc}") from exc
         owner, name = _identity(url, root) if url is not None else (None, root.name)
         return _load(root, owner, name, url, commit)
-    source = parse_source(repo, where="install")
+    source = parse_source(repo, where="install", default_kind="skillsets")
     if not isinstance(source, GitSource):
         raise ConfigError(f"install needs a repository, not the local path {repo!r}")
     if ref is not None and source.ref is not None:
@@ -425,7 +425,15 @@ def _locators_of(skillset: dict[str, object]) -> set[str]:
     """A skillset's source locators, ignoring the pin each one was written at."""
     sources = skillset.get("sources")
     entries = sources if isinstance(sources, list) else []
-    return {_without_pin(str(entry)) for entry in entries}
+    return {_source_signature(entry) for entry in entries}
+
+
+def _source_signature(entry: object) -> str:
+    if isinstance(entry, dict):
+        normalized = {key: value for key, value in entry.items() if key != "path"}
+        normalized["path"] = _without_pin(str(entry.get("path", "")))
+        return json.dumps(normalized, sort_keys=True)
+    return _without_pin(str(entry))
 
 
 def _without_pin(entry: str) -> str:
@@ -506,49 +514,117 @@ def _render_source(source: SkillSource, *, found: Probe, pin: str | None, base: 
         if _LOCAL_URL.match(source.url):
             raise ConfigError(f"source {source.locator!r} is a local path, not a repository — an installable configuration may only use paths inside it")
         if found.url is not None and _same_repo(source.url, found.url):
-            return json.dumps(_locator(found.label, source.subdir, pin))
-    if isinstance(source, LocalSource):
-        # A relative local path means what the file that declared it says it means, so
-        # the containment check has to start from that file's directory too; resolving
-        # from the repository root instead would reject a valid `skillsets/*.toml`.
-        anchor = base if base is not None else found.root
-        resolved = source.path if source.path.is_absolute() else (anchor / source.path)
-        resolved = resolved.resolve()
-        if not resolved.is_relative_to(found.root.resolve()):
-            raise ConfigError(f"source {source.locator!r} is outside the repository — an installable configuration may only use paths inside it")
-        if found.url is None:
-            # Without a remote there is no owner/repo locator to rewrite this into;
-            # the checkout's own absolute path is the only honest pin.
-            return json.dumps(resolved.as_posix())
-        subdir = None if resolved == found.root.resolve() else resolved.relative_to(found.root.resolve()).as_posix()
-        return json.dumps(_locator(found.label, subdir, pin))
-    if source.optional or source.ref is not None:
-        # A foreign repository: keep it a table only when it has something to say.
-        # The ``path`` is rebuilt from the parsed URL, so the ref is named once —
-        # in the ``ref`` key for a whole repository, in the ``/tree/`` segment for
-        # a subdirectory (which is the only spelling the parser accepts for both).
-        table: dict[str, str | bool] = {"path": _source_path(source)}
-        if source.ref is not None and source.subdir is None:
-            table["ref"] = source.ref
-        if source.optional:
-            table["optional"] = True
-        return "{ " + ", ".join(f"{key} = {json.dumps(value)}" for key, value in table.items()) + " }"
+            location = _same_repo_location(source, found=found, pin=pin)
+            return _source_entry(source, location, ref=None)
+        return _foreign_git(source)
+    anchor = base if base is not None else found.root
+    resolved = source.path if source.path.is_absolute() else (anchor / source.path)
+    resolved = resolved.resolve()
+    if not resolved.is_relative_to(found.root.resolve()):
+        raise ConfigError(f"source {source.locator!r} is outside the repository — an installable configuration may only use paths inside it")
+    if found.url is None:
+        return _source_entry(source, resolved.as_posix(), ref=None)
+    location = _local_repo_location(source, resolved, found=found, pin=pin)
+    return _source_entry(source, location, ref=None)
+
+
+def _foreign_git(source: GitSource) -> str:
+    if source.backend is not None and source.repo_path is not None:
+        location = _backend_location(source.backend, source.repo_path, source.subdir, source.from_root)
+        if source.ref is not None:
+            return _source_entry(source, location, ref=source.ref)
+        return _source_entry(source, location, ref=None)
+    if source.subdir is not None and source.ref is not None:
+        location = f"{source.url}/tree/{source.ref}/{source.subdir}"
+        return _source_entry(source, location, ref=None)
+    if source.ref is not None:
+        return _source_entry(source, source.url, ref=source.ref)
+    if source.optional or source.kind != "skills" or source.select or source.exclude:
+        return _source_entry(source, source.url, ref=None)
     return json.dumps(source.locator)
 
 
-def _source_path(source: GitSource) -> str:
-    """The table ``path`` for a foreign git source, rebuilt so no ref is named twice."""
-    if source.subdir is None:
-        return source.url
-    if source.ref is None:
-        return source.locator
-    return f"{source.url}/tree/{source.ref}/{source.subdir}"
+def _source_entry(source: SkillSource, location: str, *, ref: str | None) -> str:
+    """A string locator when it carries no options, otherwise an inline table."""
+    extras = source.optional or source.kind != "skills" or bool(source.select) or bool(source.exclude)
+    if not extras and ref is None:
+        return json.dumps(location)
+    table: dict[str, object] = {"path": location}
+    if ref is not None:
+        table["ref"] = ref
+    if source.optional:
+        table["optional"] = True
+    if source.kind != "skills":
+        table["kind"] = source.kind
+    if source.select:
+        table["select"] = _patterns(source.select)
+    if source.exclude:
+        table["exclude"] = _patterns(source.exclude)
+    return "{ " + ", ".join(f"{key} = {json.dumps(value)}" for key, value in table.items()) + " }"
 
 
-def _locator(label: str, subdir: str | None, pin: str | None) -> str:
-    """A same-repository locator: the bare repo at the root, else repo/subdir, then the pin."""
-    body = f"{label}/{subdir}" if subdir else label
-    return f"{body}@{pin}" if pin else body
+def _patterns(values: tuple[str, ...]) -> str | list[str]:
+    return values[0] if len(values) == 1 else list(values)
+
+
+def _same_repo_location(source: GitSource, *, found: Probe, pin: str | None) -> str:
+    if source.backend is not None and source.repo_path is not None:
+        location = _backend_location(source.backend, source.repo_path, source.subdir, source.from_root)
+        return f"{location}@{pin}" if pin else location
+    located = _backend_for_url(found.url, found.config.backends)
+    if located is not None:
+        backend, repo = located
+        location = _backend_location(backend, repo, source.subdir, source.from_root)
+        return f"{location}@{pin}" if pin else location
+    if source.subdir is not None and pin is not None:
+        return f"{source.url}/tree/{pin}/{source.subdir}"
+    if pin is not None:
+        return f"{source.url}@{pin}"
+    return source.url
+
+
+def _local_repo_location(source: LocalSource, resolved: Path, *, found: Probe, pin: str | None) -> str:
+    relative = resolved.relative_to(found.root.resolve()).as_posix()
+    if relative == ".":
+        subdir, from_root = None, False
+    else:
+        root = conventional_root(source.kind)
+        prefix = f"{root}/"
+        if (found.root / root).is_dir() and relative.startswith(prefix):
+            subdir, from_root = relative[len(prefix) :], False
+        elif relative == root and (found.root / root).is_dir():
+            subdir, from_root = None, False
+        else:
+            subdir, from_root = relative, True
+    located = _backend_for_url(found.url, found.config.backends)
+    if located is not None:
+        backend, repo = located
+        location = _backend_location(backend, repo, subdir, from_root)
+        return f"{location}@{pin}" if pin else location
+    if subdir is not None and pin is not None:
+        return f"{found.url}/tree/{pin}/{subdir}"
+    if pin is not None:
+        return f"{found.url}@{pin}"
+    return str(found.url)
+
+
+def _backend_location(backend: str, repo: str, subdir: str | None, from_root: bool) -> str:
+    location = f"{backend}:{repo}"
+    if subdir is not None:
+        location += ("//" if from_root else "/") + subdir
+    return location
+
+
+def _backend_for_url(url: str | None, backends: Mapping[str, Backend]) -> tuple[str, str] | None:
+    if url is None:
+        return None
+    for backend in backends.values():
+        prefix, _, suffix = backend.url.partition("{repo}")
+        if prefix and url.startswith(prefix) and url.endswith(suffix):
+            repo = url[len(prefix) : len(url) - len(suffix) if suffix else None]
+            if repo:
+                return backend.name, repo
+    return None
 
 
 def _pin(found: Probe, *, pin: str, ref: str | None) -> str | None:

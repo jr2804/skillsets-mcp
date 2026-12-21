@@ -11,13 +11,21 @@ from pathlib import Path
 from skillsets_mcp import declaration
 from skillsets_mcp import install as installer
 from skillsets_mcp import validate as validator
-from skillsets_mcp.cache import resolve_cache
-from skillsets_mcp.catalog import SourceReport, expand_skillsets, merge_reports, resolve_skillset, resolve_sources
+from skillsets_mcp.cache import resolve_cache, source_dir
+from skillsets_mcp.catalog import (
+    SourceReport,
+    declaration_files,
+    expand_skillsets,
+    merge_reports,
+    resolve_skillset,
+    resolve_sources,
+)
 from skillsets_mcp.cli import args
-from skillsets_mcp.config import Config, config_paths, load_config
-from skillsets_mcp.errors import ConfigError, SkillsetsError
+from skillsets_mcp.config import Config, config_entries, config_files, config_paths, load_config, load_configuration
+from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError, SyncError
 from skillsets_mcp.server import build_server
-from skillsets_mcp.sync import sync_sources
+from skillsets_mcp.sources import GitSource, SkillSource
+from skillsets_mcp.sync import materialise, sync_sources
 
 #: How every unsynced-source refusal ends; the one phrase ``sync`` can actually fix.
 _SYNC = "run skillsets-mcp sync"
@@ -31,8 +39,9 @@ def catalog(
 ) -> None:
     """List the skills one skillset serves."""
     try:
-        loaded = load_config(config_paths(config))
-        resolution = resolve_skillset(loaded, resolve_cache(cache), skillset)
+        cache_root = resolve_cache(cache)
+        loaded = load_configuration(config, cache_root=cache_root)
+        resolution = resolve_skillset(loaded, cache_root, skillset)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     _warn_shadowed(loaded)
@@ -46,8 +55,8 @@ def catalog(
 def check(*, config: args.ConfigOption = None, cache: args.CacheOption = None) -> None:
     """Resolve every skillset, reporting drift."""
     try:
-        loaded = load_config(config_paths(config))
         cache_root = resolve_cache(cache)
+        loaded = load_configuration(config, cache_root=cache_root)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     _warn_shadowed(loaded)
@@ -161,13 +170,14 @@ def _report_sources(reports: list[SourceReport]) -> None:
 def sync(*, config: args.ConfigOption = None, cache: args.CacheOption = None) -> None:
     """Clone or update every git source of the configuration."""
     try:
-        loaded = load_config(config_paths(config))
         cache_root = resolve_cache(cache)
-    except SkillsetsError as exc:
-        raise _fail(exc) from exc
-    sources = (source for skillset in loaded.skillsets.values() for source in skillset.sources)
-    try:
-        result = sync_sources(sources, cache_root)
+        entries = config_entries(config)
+        remote = [entry for entry in entries if isinstance(entry, GitSource)]
+        for source in remote:
+            materialise(source, source_dir(cache_root, source))
+        loaded = load_config(config_files(entries, cache_root))
+        sources = _configuration_sources(loaded, cache_root)
+        result = sync_sources([*remote, *sources], cache_root)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     for locator, commit in result.commits.items():
@@ -178,6 +188,39 @@ def sync(*, config: args.ConfigOption = None, cache: args.CacheOption = None) ->
         print(f"lock: {result.lock}")
     elif not result.commits:
         print("nothing to sync — only local sources")
+
+
+def _configuration_sources(loaded: Config, cache_root: Path) -> list[SkillSource]:
+    """Every source reachable from the configuration, descending into remote skillsets."""
+    collected: list[SkillSource] = []
+    queue: list[tuple[Path | None, SkillSource]] = [(skillset.base, source) for skillset in loaded.skillsets.values() for source in skillset.sources]
+    seen: set[tuple[str, str]] = set()
+    while queue:
+        base, source = queue.pop(0)
+        collected.append(source)
+        if source.kind != "skillsets":
+            continue
+        key = (source.locator, str(base))
+        if key in seen:
+            continue
+        seen.add(key)
+        if isinstance(source, GitSource):
+            try:
+                materialise(source, source_dir(cache_root, source))
+            except SyncError:
+                if source.optional:
+                    continue
+                raise
+        files = declaration_files(source, cache_root, base=base)
+        if not files:
+            if source.optional:
+                continue
+            raise CatalogError(f"source {source.locator!r} has no skillsets configuration")
+        remote = load_config(files)
+        for skillset in remote.skillsets.values():
+            for nested in skillset.sources:
+                queue.append((skillset.base, nested))
+    return collected
 
 
 def install(
@@ -336,8 +379,9 @@ def serve(
 ) -> None:
     """Serve one skillset over stdio or http."""
     try:
-        loaded = load_config(config_paths(config))
-        resolution = resolve_skillset(loaded, resolve_cache(cache), skillset)
+        cache_root = resolve_cache(cache)
+        loaded = load_configuration(config, cache_root=cache_root)
+        resolution = resolve_skillset(loaded, cache_root, skillset)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     _warn_shadowed(loaded)

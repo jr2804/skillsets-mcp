@@ -1,31 +1,35 @@
 """Parse the skill sources named in the configuration.
 
-A source is either a git locator in the style of `npx skills add` —
+A source is one of:
 
-    owner/repo
-    owner/repo@ref
-    owner/repo/sub/dirs
-    https://github.com/owner/repo
-    https://github.com/owner/repo/tree/<branch>/<path>
-    https://gitlab.example/group/sub/repo/-/tree/<branch>/<path>
-    git@host:owner/repo.git
-    ssh://git@host/owner/repo.git
+- a backend-qualified repository source — ``gh:owner/repo``, ``cb:owner/repo``,
+  ``gl:group/sub/repo`` or a custom backend from a ``[backends.<name>]`` table
+- a full URL — ``https://…``, ``git@host:…``, ``file://…``, including repository
+  ``/tree/<ref>/<path>`` URLs
+- a local directory — absolute, ``~/…`` or ``./…`` (an unprefixed relative path is
+  local too)
 
-— or a local directory (absolute, ``~/…`` or ``./…``). The string form can be
-replaced by a table that adds `optional` and `ref`:
+Repository sources have conventional roots: a path after the repository is relative
+to ``skills/`` for skill sources and ``skillsets/`` for skillset declaration sources.
+When the conventional directory does not exist the repository root is used instead;
+``//`` forces a repository-root path.
 
-    { path = "owner/repo/sub/dirs", ref = "v1.2.0", optional = true }
+The string form can be replaced by a table that adds ``optional``, ``ref``, ``kind``,
+``select`` and ``exclude``:
 
-A ref given that way becomes part of the source's name — ``owner/repo/sub/dirs@v1.2.0``,
-the way the string form spells it — so that two refs of one repository stay two sources.
-Only a git source takes a ref: a local directory has no history to pin, so a ``ref``
-on one is refused rather than read and dropped.
+    { path = "gh:owner/repo", select = "sdo-*", exclude = "*-legacy" }
+    { path = "gh:owner/repo/team", kind = "skillsets", select = "3gpp" }
+
+``select`` and ``exclude`` are glob patterns; a pattern starting with ``re:`` is a
+regular expression. Only a git source takes a ref: a local directory has no history
+to pin, so a ``ref`` on one is refused rather than read and dropped.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -35,9 +39,30 @@ from skillsets_mcp.errors import ConfigError
 _URL = re.compile(r"^(?:https?|git|ssh|file)://", re.IGNORECASE)
 _GIT_SSH = re.compile(r"^git@[^:]+:.+$")
 _WINDOWS_ABS = re.compile(r"^[A-Za-z]:[\\/]")
-_SHORTHAND = re.compile(r"^(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)(?:/(?P<rest>.+))?$")
+_BACKEND = re.compile(r"^(?P<name>[a-z][a-z0-9-]*):(?P<rest>.+)$")
 _REF = re.compile(r"^(?P<body>.+)@(?P<ref>[^/@]+)$")
 _TREE = re.compile(r"^(?P<base>.+?)/(?:-/)?tree/(?P<ref>[^/]+)/(?P<subdir>.+)$")
+
+KINDS = ("skills", "skillsets")
+_CONVENTIONAL = {"skills": "skills", "skillsets": "skillsets"}
+
+
+@dataclass(frozen=True)
+class Backend:
+    """A repository host: the URL template and how many path segments name a repository."""
+
+    name: str
+    url: str
+    repo_segments: int | None = None
+
+
+#: Built-in backends. ``gh`` and ``cb`` know a repository is two segments; ``gl``
+#: namespaces can nest, so it uses ``//`` to separate repository from subdirectory.
+BUILTIN_BACKENDS: Mapping[str, Backend] = {
+    "gh": Backend("gh", "https://github.com/{repo}.git", 2),
+    "cb": Backend("cb", "https://codeberg.org/{repo}.git", 2),
+    "gl": Backend("gl", "https://gitlab.com/{repo}.git", None),
+}
 
 
 @dataclass(frozen=True)
@@ -59,6 +84,14 @@ class GitSource(Source):
     ref: str | None = None
     subdir: str | None = None
     optional: bool = False
+    kind: str = "skills"
+    select: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
+    #: Whether ``subdir`` is relative to the repository root instead of the conventional root.
+    from_root: bool = False
+    #: The backend name and repository path when this source was written with a backend prefix.
+    backend: str | None = None
+    repo_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -67,17 +100,62 @@ class LocalSource(Source):
 
     path: Path
     optional: bool = False
+    kind: str = "skills"
+    select: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
 
 
 SkillSource = GitSource | LocalSource
 
 
-def parse_source(spec: str | Mapping[str, Any], *, where: str) -> SkillSource:
+def validate_backend(name: str, body: Mapping[str, Any], where: str) -> Backend:
+    """Read one ``[backends.<name>]`` table."""
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+        raise ConfigError(f"{where}: a backend name must be lowercase letters, digits and '-'")
+    unknown = set(body) - {"url", "repo_segments"}
+    if unknown:
+        raise ConfigError(f"{where}: unknown key(s): {', '.join(sorted(unknown))} — expected: repo_segments, url")
+    url = body.get("url")
+    if not isinstance(url, str) or not url.strip():
+        raise ConfigError(f"{where}: 'url' must be a non-empty string")
+    if "{repo}" not in url:
+        raise ConfigError(f"{where}: 'url' must contain {{repo}}")
+    segments = body.get("repo_segments")
+    if segments is not None and (isinstance(segments, bool) or not isinstance(segments, int) or segments < 1):
+        raise ConfigError(f"{where}: 'repo_segments' must be a positive integer")
+    return Backend(name=name, url=url, repo_segments=segments)
+
+
+def is_selected(name: str, select: Sequence[str], exclude: Sequence[str]) -> bool:
+    """Whether ``name`` passes a source's select/exclude patterns."""
+    if select and not matches(name, select):
+        return False
+    return not (exclude and matches(name, exclude))
+
+
+def matches(name: str, patterns: Sequence[str]) -> bool:
+    """Whether ``name`` matches any glob or ``re:`` pattern."""
+    for pattern in patterns:
+        if pattern.startswith("re:"):
+            if re.search(pattern[3:], name):
+                return True
+        elif fnmatch.fnmatchcase(name, pattern):
+            return True
+    return False
+
+
+def parse_source(
+    spec: str | Mapping[str, Any],
+    *,
+    where: str,
+    backends: Mapping[str, Backend] | None = None,
+    default_kind: str = "skills",
+) -> SkillSource:
     """Parse one ``sources`` entry, naming ``where`` in error messages."""
     if isinstance(spec, str):
-        locator, ref, optional = spec, None, False
+        locator, ref, optional, kind, select, exclude = spec, None, False, default_kind, (), ()
     elif isinstance(spec, Mapping):
-        locator, ref, optional = _table(spec, where)
+        locator, ref, optional, kind, select, exclude = _table(spec, where, default_kind)
     else:
         raise ConfigError(f"{where}: a source must be a string or a table, not {type(spec).__name__}")
     locator = locator.strip()
@@ -91,16 +169,45 @@ def parse_source(spec: str | Mapping[str, Any], *, where: str) -> SkillSource:
     key_ref = ref if ref is not None and inline_ref is None else None
     ref = ref if ref is not None else inline_ref
     if _URL.match(body) or _GIT_SSH.match(body):
-        return _named(_git(locator, body, ref, optional, where), key_ref)
+        return _named(_git(locator, body, ref, optional, where=where, kind=kind, select=select, exclude=exclude), key_ref)
     if _WINDOWS_ABS.match(body) or body.startswith(("/", "~", "./", "../", ".\\", "..\\")):
-        return _local(locator, body, ref, optional, where)
-    shorthand = _SHORTHAND.fullmatch(body)
-    if shorthand is not None:
-        return _named(_github(locator, shorthand, ref, optional, where), key_ref)
-    return _local(locator, body, ref, optional, where)
+        return _local(locator, body, ref, optional, where=where, kind=kind, select=select, exclude=exclude)
+    prefix = _BACKEND.match(body)
+    if prefix is not None:
+        available = {**BUILTIN_BACKENDS, **(backends or {})}
+        name = prefix["name"]
+        backend = available.get(name)
+        if backend is None:
+            known = ", ".join(sorted(available))
+            raise ConfigError(f"{where}: source {locator!r} names unknown backend {name!r} — known: {known}")
+        return _named(
+            _backend_source(
+                locator,
+                backend,
+                prefix["rest"],
+                ref,
+                optional,
+                where=where,
+                kind=kind,
+                select=select,
+                exclude=exclude,
+            ),
+            key_ref,
+        )
+    return _local(locator, body, ref, optional, where=where, kind=kind, select=select, exclude=exclude)
 
 
-def _local(locator: str, body: str, ref: str | None, optional: bool, where: str) -> LocalSource:
+def _local(
+    locator: str,
+    body: str,
+    ref: str | None,
+    optional: bool,
+    *,
+    where: str,
+    kind: str,
+    select: tuple[str, ...],
+    exclude: tuple[str, ...],
+) -> LocalSource:
     """A directory on this machine.
 
     A ref on one is an error: nothing would honour it, so a configuration that
@@ -108,7 +215,14 @@ def _local(locator: str, body: str, ref: str | None, optional: bool, where: str)
     """
     if ref is not None:
         raise ConfigError(f"{where}: source {locator!r} is a local path and cannot pin a ref")
-    return LocalSource(locator=locator, path=Path(body).expanduser(), optional=optional)
+    return LocalSource(
+        locator=locator,
+        path=Path(body).expanduser(),
+        optional=optional,
+        kind=kind,
+        select=select,
+        exclude=exclude,
+    )
 
 
 def _named(source: GitSource, ref: str | None) -> GitSource:
@@ -123,8 +237,12 @@ def _named(source: GitSource, ref: str | None) -> GitSource:
     return replace(source, locator=f"{source.locator}@{ref}")
 
 
-def _table(spec: Mapping[str, Any], where: str) -> tuple[str, str | None, bool]:
-    unknown = set(spec) - {"path", "ref", "optional"}
+def _table(
+    spec: Mapping[str, Any],
+    where: str,
+    default_kind: str,
+) -> tuple[str, str | None, bool, str, tuple[str, ...], tuple[str, ...]]:
+    unknown = set(spec) - {"path", "ref", "optional", "kind", "select", "exclude"}
     if unknown:
         raise ConfigError(f"{where}: unknown source key(s): {', '.join(sorted(unknown))}")
     locator = spec.get("path")
@@ -136,7 +254,31 @@ def _table(spec: Mapping[str, Any], where: str) -> tuple[str, str | None, bool]:
     optional = spec.get("optional", False)
     if not isinstance(optional, bool):
         raise ConfigError(f"{where}: source {locator!r} has a non-boolean 'optional'")
-    return locator, ref, optional
+    kind = spec.get("kind", default_kind)
+    if kind not in KINDS:
+        raise ConfigError(f"{where}: source {locator!r} has an invalid 'kind' {kind!r} — use skills or skillsets")
+    select = _patterns(spec, "select", locator, where)
+    exclude = _patterns(spec, "exclude", locator, where)
+    return locator, ref, optional, kind, select, exclude
+
+
+def _patterns(spec: Mapping[str, Any], key: str, locator: str, where: str) -> tuple[str, ...]:
+    value = spec.get(key)
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        values = (value,)
+    elif isinstance(value, list) and value and all(isinstance(item, str) and item.strip() for item in value):
+        values = tuple(value)
+    else:
+        raise ConfigError(f"{where}: source {locator!r} has an invalid '{key}' — use a pattern or a non-empty list of patterns")
+    for pattern in values:
+        if pattern.startswith("re:"):
+            try:
+                re.compile(pattern[3:])
+            except re.error as exc:
+                raise ConfigError(f"{where}: source {locator!r} has an invalid regex {pattern!r}: {exc}") from exc
+    return values
 
 
 def _split_ref(locator: str) -> tuple[str, str | None]:
@@ -148,30 +290,105 @@ def _split_ref(locator: str) -> tuple[str, str | None]:
     return locator, None
 
 
-def _git(locator: str, body: str, ref: str | None, optional: bool, where: str) -> GitSource:
+def _git(
+    locator: str,
+    body: str,
+    ref: str | None,
+    optional: bool,
+    *,
+    where: str,
+    kind: str,
+    select: tuple[str, ...],
+    exclude: tuple[str, ...],
+) -> GitSource:
     tree = _TREE.fullmatch(body)
     subdir = None
+    from_root = False
     if tree is not None:
         if ref is not None:
             raise ConfigError(f"{where}: source {locator!r} names a ref twice")
         ref = tree["ref"]
-        subdir = _subdir(tree["subdir"], locator, where)
+        subdir = _subdir(tree["subdir"], locator, where, conventional=None)
+        from_root = True
         body = tree["base"]
     elif "/tree/" in body:
         raise ConfigError(f"{where}: source {locator!r} needs <branch>/<path> after /tree/")
-    return GitSource(locator=locator, url=body, ref=ref, subdir=subdir, optional=optional)
+    return GitSource(
+        locator=locator,
+        url=body,
+        ref=ref,
+        subdir=subdir,
+        optional=optional,
+        kind=kind,
+        select=select,
+        exclude=exclude,
+        from_root=from_root,
+    )
 
 
-def _github(locator: str, match: re.Match[str], ref: str | None, optional: bool, where: str) -> GitSource:
-    rest = match["rest"]
-    subdir = _subdir(rest, locator, where) if rest else None
-    repo = match["repo"].removesuffix(".git")
-    url = f"https://github.com/{match['owner']}/{repo}.git"
-    return GitSource(locator=locator, url=url, ref=ref, subdir=subdir, optional=optional)
+def _backend_source(
+    locator: str,
+    backend: Backend,
+    rest: str,
+    ref: str | None,
+    optional: bool,
+    *,
+    where: str,
+    kind: str,
+    select: tuple[str, ...],
+    exclude: tuple[str, ...],
+) -> GitSource:
+    if backend.repo_segments is not None:
+        parts = rest.replace("\\", "/").split("/")
+        if len(parts) < backend.repo_segments:
+            raise ConfigError(f"{where}: source {locator!r} needs a repository path after {backend.name}:")
+        repo_parts = parts[: backend.repo_segments]
+        remaining = parts[backend.repo_segments :]
+        from_root = False
+        if remaining and remaining[0] == "":
+            from_root = True
+            remaining = remaining[1:]
+        repo_path = "/".join(repo_parts)
+        subdir_raw = "/".join(remaining) if remaining else None
+    elif "//" in rest:
+        repo_path, _, subdir_raw = rest.partition("//")
+        from_root = True
+    else:
+        repo_path, subdir_raw, from_root = rest, None, False
+    repo_path = repo_path.removesuffix(".git")
+    _repository_path(repo_path, locator, where)
+    subdir = None if subdir_raw is None else _subdir(subdir_raw, locator, where, conventional=None if from_root else kind)
+    url = backend.url.replace("{repo}", repo_path)
+    return GitSource(
+        locator=locator,
+        url=url,
+        ref=ref,
+        subdir=subdir,
+        optional=optional,
+        kind=kind,
+        select=select,
+        exclude=exclude,
+        from_root=from_root,
+        backend=backend.name,
+        repo_path=repo_path,
+    )
 
 
-def _subdir(value: str, locator: str, where: str) -> str:
+def _repository_path(value: str, locator: str, where: str) -> None:
+    parts = value.split("/")
+    if not value or any(part in {"", ".", ".."} for part in parts):
+        raise ConfigError(f"{where}: source {locator!r} has an invalid repository path {value!r}")
+
+
+def _subdir(value: str, locator: str, where: str, *, conventional: str | None) -> str | None:
     parts = value.replace("\\", "/").split("/")
     if any(part in {"", ".", ".."} for part in parts):
         raise ConfigError(f"{where}: source {locator!r} has an invalid subdirectory {value!r}")
-    return "/".join(parts)
+    if conventional is not None and parts and parts[0] == conventional_root(conventional):
+        parts = parts[1:]
+    return "/".join(parts) if parts else None
+
+
+def conventional_root(kind: str) -> str:
+    """The conventional directory for a source kind."""
+    return _CONVENTIONAL[kind]

@@ -1,19 +1,23 @@
 # Skillsets built from a local directory, git sources and included skillsets.
 #
-# Local paths resolve from the directory of the file that declares them. Git sources
-# use the same forms as
-# `npx skills add`:  acme/skill-library[@ref],  acme/skill-library/skills/shared,
-# https://github.com/acme/skill-library/tree/main/skills/shared, or git+ssh URLs.
+# Local paths are explicit: ./skills, ../shared or an absolute path. Unprefixed
+# relative paths are local too; git sources use a backend such as gh:, gl: or cb:,
+# or a full URL:
+#   gh:acme/skill-library/shared
+#   gh:acme/skill-library//tools/shared
+#   https://github.com/acme/skill-library/tree/main/skills/shared
+# The path after a gh:/cb: repository is relative to the conventional skills/
+# directory; // forces a repository-root path.
 
 [skillsets.local]
 sources = ["./skills"]
 
 [skillsets.shared]
-sources = ["acme/skill-library/skills/shared"]
+sources = ["gh:acme/skill-library/shared"]
 
 [skillsets.writing]
 include = ["shared"]
-sources = ["acme/skill-library/skills/writing"]
+sources = ["gh:acme/skill-library/writing"]
 
 [skillsets.everything]
 title = "Everything"

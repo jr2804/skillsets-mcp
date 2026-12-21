@@ -30,9 +30,9 @@ that implement the MCP Skills extension (`skills/list`, `skills/get`,
 `list_skills()` for the catalogue and `read_skill(name, path="SKILL.md")` for one file.
 
 Skill content is not in this repository. **This is not a skills library** — any
-agent-skills repository works, as a git source (`owner/repo/sub/dir`) or a local path.
-The tutorial uses fictional repositories; the `jr2804/sdo-skills` reference below is
-real.
+agent-skills repository works, as a git source (`gh:owner/repo/sub/dir` or a full URL)
+or a local path. The tutorial uses fictional repositories; the `jr2804/sdo-skills`
+reference below is real. An unprefixed path is local.
 
 ## Connect an MCP host
 
@@ -44,13 +44,13 @@ includes it:
 ```toml
 # two of the files in sdo-skills/skillsets/: the shared one, and 3gpp.toml
 [skillsets.common]
-sources = ["jr2804/sdo-skills/skills/common"]
+sources = ["gh:jr2804/sdo-skills/common"]
 
 [skillsets.3gpp]
 title = "3GPP Writer"
 description = "The 3GPP writing skills of jr2804/sdo-skills."
 include = ["common"]
-sources = ["jr2804/sdo-skills/skills/3gpp"]
+sources = ["gh:jr2804/sdo-skills/3gpp"]
 ```
 
 Point a host at that directory and the merge is visible to it. `sync` materialises every
@@ -59,10 +59,10 @@ git source of the configuration under `~/.cache/skillsets`; `serve`, `catalog` a
 
 ```console
 $ uvx skillsets-mcp sync --config ~/src/sdo-skills/skillsets
-synced jr2804/sdo-skills/skills/itut at b04e350395f8
-synced jr2804/sdo-skills/skills/common at b04e350395f8
-synced jr2804/sdo-skills/skills/etsi at b04e350395f8
-synced jr2804/sdo-skills/skills/3gpp at b04e350395f8
+synced gh:jr2804/sdo-skills/itut at b04e350395f8
+synced gh:jr2804/sdo-skills/common at b04e350395f8
+synced gh:jr2804/sdo-skills/etsi at b04e350395f8
+synced gh:jr2804/sdo-skills/3gpp at b04e350395f8
 synced https://forge.etsi.org/rep/reimes/etsi-portal-tool at 4c9d6e05c043
 lock: /home/me/.cache/skillsets/skills.lock.toml
 ```
@@ -116,7 +116,7 @@ skillset 3gpp — 13 skills
 ```
 
 `sync` is the only command that fetches, so `serve` on a cold cache stops with
-`error: source 'jr2804/sdo-skills/skills/common' is not synced — run skillsets-mcp sync`
+`error: source 'gh:jr2804/sdo-skills/common' is not synced — run skillsets-mcp sync`
 instead of cloning behind your back.
 
 ## Contents
@@ -216,7 +216,7 @@ A skillset is the unit you enable or disable. Add more sources to it:
 sources = [
   "./skills/release-notes",
   "./skills/changelog",
-  "acme/skill-library/skills/editorial",
+  "gh:acme/skill-library/editorial",
 ]
 ```
 
@@ -228,7 +228,7 @@ A skillset may include other skillsets as well as list sources:
 
 ```toml
 [skillsets.shared]
-sources = ["acme/skill-library/skills/shared"]
+sources = ["gh:acme/skill-library/shared"]
 
 [skillsets.writing]
 include = ["shared"]
@@ -297,7 +297,7 @@ my-project/
 ```toml
 # .config/skillsets/conf.d/10-shared.toml — defined once, included everywhere
 [skillsets.shared]
-sources = ["acme/skill-library/skills/shared"]
+sources = ["gh:acme/skill-library/shared"]
 ```
 
 ```toml
@@ -305,7 +305,7 @@ sources = ["acme/skill-library/skills/shared"]
 [skillsets.writing]
 title = "Writing"
 include = ["shared"]
-sources = ["acme/skill-library/skills/writing"]
+sources = ["gh:acme/skill-library/writing"]
 ```
 
 ```toml
@@ -328,7 +328,7 @@ Git sources are fetched explicitly:
 
 ```console
 $ skillsets-mcp sync
-synced acme/skill-library/skills/shared at 3f2c1ab9d7e4
+synced gh:acme/skill-library/shared at 3f2c1ab9d7e4
 lock: /home/me/.cache/skillsets/skills.lock.toml
 
 $ skillsets-mcp serve --skillset writing
@@ -345,15 +345,32 @@ repository fails with an instruction to run `sync`.
 
 A source is one of:
 
-- `owner/repo`, optionally `owner/repo@ref` and `owner/repo/sub/dir` — git over HTTPS
+- a local path — absolute, `./`, `../` or `~/`; an unprefixed path is always local
+  (there is no implicit `owner/repo` shorthand), and a relative path resolves from
+  the directory of the configuration file that declares the skillset, so a committed
+  `skillsets.toml` describes itself wherever the command runs
+- a backend-qualified repository — `gh:owner/repo`, `cb:owner/repo`, `gl:group/…`,
+  optionally with `@ref` and a subdirectory. `gh` and `cb` know a repository is two
+  segments; `gl` namespaces nest, so everything after `gl:` is the repository path
+  unless `//` separates the repository from a subdirectory
 - a full URL — `https://…`, `git@host:…`, `file://…`, including repository
   `/tree/<ref>/<path>` URLs
-- a local path — absolute, `./`, `../` or `~/`; a relative path resolves from the
-  directory of the configuration file that declares the skillset, so a committed
-  `skillsets.toml` describes itself wherever the command runs
-- a table for options: `{ path = "…", ref = "…", optional = true }` — `sync`,
-  `catalog` and `check` name a source pinned this way `path@ref`, and so does
-  `skills.lock.toml`, the way the string form spells it
+- a table for options: `{ path = "…", ref = "…", optional = true, kind = "skills",
+  select = "…", exclude = […] }`. `kind = "skillsets"` reads the source as a remote
+  skillsets declaration and resolves the skillsets it includes recursively; `select`
+  and `exclude` take glob patterns or `re:` regular expressions, and a source whose
+  patterns match nothing is an error unless it is optional. A source pinned through
+  the table's `ref` is named `path@ref` by `sync`, `catalog`, `check` and
+  `skills.lock.toml`
+
+Repository sources resolve a subdirectory below the conventional root for their kind
+— `skills/` for skills, `skillsets/` for skillsets — and fall back to the repository
+root when that directory does not exist. Write `//` before the path to force the
+repository root; an explicit `skills/` or `skillsets/` prefix is accepted as well.
+Add a host with a `[backends.<name>]` table: `url = "https://host/{repo}.git"`, and
+optionally `repo_segments = 2` to name how many leading path segments form the
+repository (when omitted, the whole path is the repository). Built-in backends cannot
+be overridden.
 
 `ref` pins a git source only. A local path that names one — `{ path = "./skills",
 ref = "v1" }` or `./skills@v1` — is an error, because nothing would honour the pin.
@@ -361,8 +378,8 @@ ref = "v1" }` or `./skills@v1` — is an error, because nothing would honour the
 If the path itself contains a `SKILL.md`, it is one skill; otherwise the directory is a
 container scanned up to three levels deep, and the shallowest `SKILL.md` shadows deeper
 ones — the same convention as `npx skills add`. A source marked `optional = true` is
-skipped (with a warning) when it cannot be found or synced; every other source is
-strict.
+skipped (with a warning) when it cannot be found, synced, or matched; every other
+source is strict.
 
 ## Configuration discovery
 
@@ -391,9 +408,12 @@ A repository that publishes its skillsets declares them in one of these places �
 and the same files answer for `install` and for plain discovery, so a repository
 is read as one configuration of itself.
 
-`--config` (repeatable) or `SKILLSETS_CONFIG` replaces discovery with the given files
-or directories; a directory expands to its `config.toml` and local variants, every
-sibling `*.toml`, and `conf.d/*.toml`, with the same reverse-alphabetical ordering.
+`--config` (repeatable) or `SKILLSETS_CONFIG` replaces discovery with the given files,
+directories, or remote declaration sources (`gh:owner/repo`, a full URL). A directory
+expands to its `config.toml` and local variants, every sibling `*.toml`, and
+`conf.d/*.toml`, with the same reverse-alphabetical ordering. `sync` materialises
+remote declaration sources — and any `kind = "skillsets"` source they reach — into
+the cache before reading them; `serve`, `catalog` and `check` read only the cache.
 
 ## Where a repository declares its skillsets
 
@@ -436,11 +456,11 @@ The machine-local variants — `name.local.toml`, `.name.toml`,
 
 ## Install from a repository
 
-`skillsets-mcp install <owner>/<repo>` adds the skillsets a repository publishes to your
-global configuration, so you do not have to write the TOML by hand:
+`skillsets-mcp install gh:<owner>/<repo>` adds the skillsets a repository publishes to
+your global configuration, so you do not have to write the TOML by hand:
 
 ```console
-$ uvx skillsets-mcp install jr2804/sdo-skills
+$ uvx skillsets-mcp install gh:jr2804/sdo-skills
 installed 5 skillset(s) from jr2804/sdo-skills to /home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml
   jr2804-sdo-skills-common
   jr2804-sdo-skills-3gpp
@@ -489,11 +509,12 @@ and one installer run installs one merged view. Machine-local variants
 leaves the repository are refused, because neither belongs to what the repository
 publishes.
 
-The argument is a `owner/repo` shorthand or a full URL, and a local directory also works
-when it is a git checkout, so a repository can be installed before it is pushed. A
-`file://` URL is refused: its identity would read as `file`/`tmp`/..., so every source
-inside it would be pinned as a `owner/repo` locator for a repository that does not exist.
-Pass the directory instead, and its local sources stay local paths.
+The argument is a backend-qualified repository (`gh:owner/repo`, `gl:group/repo`, a
+custom backend) or a full URL, and a local directory also works when it is a git
+checkout, so a repository can be installed before it is pushed. A `file://` URL is
+refused: its identity would read as `file`/`tmp`/..., so its sources could not be
+pinned to a repository that exists. Pass the directory instead, and its local sources
+stay local paths.
 
 The installed file is self-contained: every skillset is renamed
 `<owner>-<repo>-<skillset>`, and every name in an `include` list follows; git sources
@@ -518,7 +539,7 @@ carry. That is what keeps `install` usable as the update command rather than req
 `--namespace <name>` replaces the `<owner>-<repo>` prefix with a shorter one:
 
 ```console
-$ uvx skillsets-mcp install jr2804/sdo-skills --namespace sdo
+$ uvx skillsets-mcp install gh:jr2804/sdo-skills --namespace sdo
 installed 5 skillset(s) from jr2804/sdo-skills to /home/me/.config/skillsets/conf.d/jr2804-sdo-skills.toml
   sdo-common
   sdo-3gpp
@@ -595,7 +616,7 @@ the same content, one file at a time.
 | `catalog`                    | List a skillset's (`--skillset`) skills, in order |
 | `check`                      | Validate every declared skillset |
 | `validate`                  | Check the declaration alone — no cache, no network (`--skillset`) |
-| `sync`                       | Fetch the git sources and write the lock file              |
+| `sync`                       | Fetch git sources and remote declarations, and write the lock file |
 | `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--json`, `--skillset`, `--namespace`, `--to`, `--pin`, `--ref`, `--force`) |
 
 `check` is the gate to run before serving: it reports missing strict sources, skipped
@@ -605,11 +626,13 @@ wrong.
 
 `validate` (also spelled `validate-skillsets`) checks the declaration without
 resolving it — no cache, no network, nothing fetched. It refuses a local source that
-leaves the repository it is published from, a source that does not exist, and a skill
-name that two sources of one closure provide. The schema of a table and the shape of
-the include graph are refused earlier, by the loader, so both commands report them the
-same way. A repository that publishes skillsets can therefore gate its own
-declaration in CI, where nothing has been synced.
+leaves the repository it is published from, a source that does not exist, a selection
+that matches no local skills, and a skill name that two sources of one closure
+provide. Git sources and `kind = "skillsets"` sources are reported as not checked by
+`validate`; the schema of a table and the shape of the include graph are refused
+earlier, by the loader, so both commands report them the same way. A repository that
+publishes skillsets can therefore gate its own declaration in CI, where nothing has
+been synced.
 
 Shell completion (after the command is on your `PATH`):
 

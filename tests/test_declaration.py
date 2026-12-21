@@ -11,7 +11,7 @@ from skillsets_mcp.errors import ConfigError
 
 VALID = """
 [skillsets.common]
-sources = ["owner/repo/skills/common"]
+sources = ["gh:owner/repo/common"]
 """
 
 

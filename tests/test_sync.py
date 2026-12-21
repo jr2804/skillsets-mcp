@@ -120,13 +120,13 @@ def test_sync_sources_locks_each_ref_of_one_repository_under_its_own_name(tmp_pa
         return f"commit-{source.ref or 'tip'}"
 
     monkeypatch.setattr(sync_module, "materialise", fake)
-    tip = parse_source("owner/repo", where="conf")
-    pinned = [parse_source({"path": "owner/repo", "ref": ref}, where="conf") for ref in ("v1", "v2")]
+    tip = parse_source("gh:owner/repo", where="conf")
+    pinned = [parse_source({"path": "gh:owner/repo", "ref": ref}, where="conf") for ref in ("v1", "v2")]
     result = sync_sources([tip, *pinned], tmp_path)
-    assert result.commits == {"owner/repo": "commit-tip", "owner/repo@v1": "commit-v1", "owner/repo@v2": "commit-v2"}
+    assert result.commits == {"gh:owner/repo": "commit-tip", "gh:owner/repo@v1": "commit-v1", "gh:owner/repo@v2": "commit-v2"}
     assert result.lock is not None
     locked = tomllib.loads(result.lock.read_text(encoding="utf-8"))["sources"]
-    assert {name: entry["ref"] for name, entry in locked.items()} == {"owner/repo": "", "owner/repo@v1": "v1", "owner/repo@v2": "v2"}
+    assert {name: entry["ref"] for name, entry in locked.items()} == {"gh:owner/repo": "", "gh:owner/repo@v1": "v1", "gh:owner/repo@v2": "v2"}
 
 
 def test_sync_sources_optional_failure_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

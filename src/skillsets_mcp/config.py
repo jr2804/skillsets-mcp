@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from config_hierarchy import HierarchyError, TableEntry, load
 
 from skillsets_mcp import declaration
+from skillsets_mcp.cache import source_dir
 from skillsets_mcp.declaration import HIERARCHY
 from skillsets_mcp.errors import ConfigError
-from skillsets_mcp.sources import SkillSource, parse_source
+from skillsets_mcp.sources import BUILTIN_BACKENDS, Backend, GitSource, SkillSource, parse_source, validate_backend
 
 CONFIG_ENV = "SKILLSETS_CONFIG"
 APP_NAME = "skillsets"
@@ -59,6 +61,8 @@ class Config:
     files: tuple[Path, ...]
     #: Definitions a closer file shadowed; inert, and reported by ``check``.
     shadowed: tuple[Shadowed, ...] = ()
+    #: Built-in and configured repository backends.
+    backends: Mapping[str, Backend] = field(default_factory=dict)
 
     @property
     def roots(self) -> tuple[str, ...]:
@@ -81,28 +85,119 @@ class Config:
 
 
 def config_paths(
-    option: Sequence[Path] | None = None,
+    option: Sequence[Path | str] | None = None,
     *,
     cwd: Path | None = None,
     home: Path | None = None,
 ) -> list[Path]:
-    """The configuration files: `--config`, `SKILLSETS_CONFIG` or the discovered hierarchy."""
-    entries = _entries(option)
-    if entries:
+    """The local configuration files: `--config`, `SKILLSETS_CONFIG` or the discovered hierarchy."""
+    entries = config_entries(option, cwd=cwd, home=home)
+    remote = [entry for entry in entries if isinstance(entry, GitSource)]
+    if remote:
+        locators = ", ".join(source.locator for source in remote)
+        raise ConfigError(f"configuration source {locators} needs a cache — run skillsets-mcp sync")
+    return [entry for entry in entries if isinstance(entry, Path)]
+
+
+def load_configuration(
+    option: Sequence[Path | str] | None = None,
+    *,
+    cache_root: Path,
+    cwd: Path | None = None,
+    home: Path | None = None,
+) -> Config:
+    """Load local files and cached remote declaration sources into one configuration."""
+    entries = config_entries(option, cwd=cwd, home=home)
+    return load_config(config_files(entries, cache_root))
+
+
+def config_entries(
+    option: Sequence[Path | str] | None = None,
+    *,
+    cwd: Path | None = None,
+    home: Path | None = None,
+) -> list[Path | GitSource]:
+    """Local files and remote repository declaration sources, in declaration order."""
+    raw = _raw_entries(option)
+    if not raw:
+        base = cwd or Path.cwd()
+        home_dir = home or Path.home()
+        files = discover_config(base, home_dir)
+        if not files:
+            raise ConfigError(_missing(base, home_dir))
+        return list(files)
+    entries: list[Path | GitSource] = []
+    local: list[Path] = []
+
+    def flush() -> None:
+        if not local:
+            return
         try:
-            files = HIERARCHY.expand(entries)
+            files = HIERARCHY.expand(local)
         except HierarchyError as exc:
             raise ConfigError(str(exc)) from exc
         if not files:
-            where = ", ".join(str(entry) for entry in entries)
+            where = ", ".join(str(entry) for entry in local)
             raise ConfigError(f"no configuration found in {where} — expected {HIERARCHY.entry} or *.toml files")
-        return files
-    base = cwd or Path.cwd()
-    home_dir = home or Path.home()
-    files = discover_config(base, home_dir)
-    if not files:
-        raise ConfigError(_missing(base, home_dir))
+        entries.extend(files)
+        local.clear()
+
+    for item in raw:
+        parsed = _config_source(item)
+        if isinstance(parsed, GitSource):
+            flush()
+            entries.append(parsed)
+        else:
+            local.append(parsed)
+    flush()
+    return entries
+
+
+def config_files(entries: Sequence[Path | GitSource], cache_root: Path) -> list[Path]:
+    """Expand every remote declaration source from the cache; local files pass through."""
+    files: list[Path] = []
+    for entry in entries:
+        if isinstance(entry, Path):
+            files.append(entry)
+        else:
+            files.extend(remote_config_files(entry, cache_root))
     return files
+
+
+def remote_config_files(source: GitSource, cache_root: Path) -> tuple[Path, ...]:
+    """The declaration files of one remote repository, read from the cache only."""
+    target = source_dir(cache_root, source)
+    if not (target / ".git").is_dir():
+        raise ConfigError(f"source {source.locator!r} is not synced — run skillsets-mcp sync")
+    files = declaration.source_files(target, subdir=source.subdir, from_root=source.from_root, include_local=False)
+    if not files:
+        expected = ", ".join(declaration.SPELLINGS)
+        raise ConfigError(f"{source.locator!r} does not advertise a skillsets configuration — looked for {expected}")
+    return files
+
+
+def _raw_entries(option: Sequence[Path | str] | None) -> list[Path | str]:
+    if option:
+        return list(option)
+    raw = os.environ.get(CONFIG_ENV, "")
+    return [part for part in raw.split(os.pathsep) if part]
+
+
+def _config_source(entry: Path | str) -> Path | GitSource:
+    text = str(entry)
+    if _looks_remote(text):
+        parsed = parse_source(text, where="config", default_kind="skillsets")
+        if isinstance(parsed, GitSource):
+            return parsed
+    return Path(text).expanduser()
+
+
+def _looks_remote(text: str) -> bool:
+    if text.startswith(("/", "~", "./", "../", ".\\", "..\\")) or re.match(r"^[A-Za-z]:[\\/]", text):
+        return False
+    if re.match(r"^(?:https?|git|ssh|file)://", text, re.IGNORECASE) or text.startswith("git@"):
+        return True
+    return re.match(r"^[a-z][a-z0-9-]*:", text) is not None
 
 
 def _missing(cwd: Path, home: Path) -> str:
@@ -130,11 +225,18 @@ def load_config(paths: Sequence[Path]) -> Config:
     try:
         merged = load(paths)
         entries, overridden = merged.tables("skillsets")
+        backend_entries, _ = merged.tables("backends")
     except HierarchyError as exc:
         raise ConfigError(str(exc)) from exc
     for config in merged.files:
-        _no_unknown(config.data, {"skillsets"}, str(config.path))
-    skillsets = {name: _skillset(name, entry) for name, entry in entries.items()}
+        _no_unknown(config.data, {"skillsets", "backends"}, str(config.path))
+    backends = dict(BUILTIN_BACKENDS)
+    for name, entry in backend_entries.items():
+        where = f"{entry.path}: backend {name!r}"
+        if name in BUILTIN_BACKENDS:
+            raise ConfigError(f"{where}: built-in backend {name!r} cannot be overridden")
+        backends[name] = validate_backend(name, entry.body, where)
+    skillsets = {name: _skillset(name, entry, backends) for name, entry in entries.items()}
     if not skillsets:
         where = ", ".join(str(path) for path in paths)
         raise ConfigError(f"no [skillsets.<name>] defined in {where}")
@@ -143,20 +245,14 @@ def load_config(paths: Sequence[Path]) -> Config:
         skillsets=skillsets,
         files=tuple(config.path for config in merged.files),
         shadowed=tuple(Shadowed(name=duplicate.name, path=duplicate.dropped.path) for duplicate in overridden),
+        backends=backends,
     )
 
 
-def _entries(option: Sequence[Path] | None) -> list[Path]:
-    if option:
-        return [Path(entry).expanduser() for entry in option]
-    raw = os.environ.get(CONFIG_ENV, "")
-    return [Path(part).expanduser() for part in raw.split(os.pathsep) if part]
-
-
-def _skillset(name: str, entry: TableEntry) -> Skillset:
+def _skillset(name: str, entry: TableEntry, backends: Mapping[str, Backend]) -> Skillset:
     where = f"{entry.path}: skillset {name!r}"
     _no_unknown(entry.body, KEYS, where)
-    sources = _sources(entry.body, where)
+    sources = _sources(entry.body, where, backends)
     include = _string_list(entry.body, "include", where) if "include" in entry.body else ()
     if not sources and not include:
         raise ConfigError(f"{where}: needs 'sources', 'include', or both")
@@ -171,13 +267,13 @@ def _skillset(name: str, entry: TableEntry) -> Skillset:
     )
 
 
-def _sources(body: Mapping[str, Any], where: str) -> tuple[SkillSource, ...]:
+def _sources(body: Mapping[str, Any], where: str, backends: Mapping[str, Backend]) -> tuple[SkillSource, ...]:
     raw = body.get("sources")
     if raw is None:
         return ()
     if not isinstance(raw, list) or not raw:
         raise ConfigError(f"{where}: 'sources' must be a non-empty list")
-    return tuple(parse_source(item, where=where) for item in raw)
+    return tuple(parse_source(item, where=where, backends=backends) for item in raw)
 
 
 def _validate_graph(skillsets: Mapping[str, Skillset]) -> None:

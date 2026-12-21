@@ -71,6 +71,38 @@ def scope_files(root: Path, home: Path, *, include_local: bool = True) -> list[P
     return [*project, *user]
 
 
+def source_files(
+    root: Path,
+    *,
+    subdir: str | None,
+    from_root: bool,
+    conventional: str = DIRECTORY,
+    include_local: bool = False,
+) -> tuple[Path, ...]:
+    """The declaration files inside one repository checkout.
+
+    Without an explicit subdirectory this is the repository's own declaration
+    (`project_files`). An explicit subdirectory resolves below the conventional
+    directory when it exists (or the repository root otherwise); ``from_root``
+    always resolves below the repository root. A file is read alone; a directory
+    contributes its non-local ``*.toml`` files.
+    """
+    if root.is_file():
+        return (root,)
+    if subdir is None and not from_root:
+        return project_files(root, include_local=include_local)
+    base = root if from_root or not (root / conventional).is_dir() else root / conventional
+    target = base / subdir if subdir else base
+    if target.is_file():
+        return (target,)
+    if not target.is_dir():
+        return ()
+    files = [path for path in target.glob("*.toml") if path.is_file()]
+    if not include_local:
+        files = [path for path in files if not is_local(path)]
+    return tuple(sorted(files, key=_order))
+
+
 def project_files(root: Path, *, include_local: bool) -> tuple[Path, ...]:
     """The files a project declares its skillsets in, in the order they are read.
 

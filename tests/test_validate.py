@@ -76,7 +76,7 @@ def test_a_git_source_is_not_checked(project: Path, fake_home: Path) -> None:
         project,
         """
 [skillsets.base]
-sources = ["acme/lib/skills"]
+sources = ["gh:acme/lib/skills"]
 """,
         home=fake_home,
     )
@@ -150,12 +150,6 @@ sources = ["./bad"]
     )
     assert not report.ok
     assert "must match" in report.findings[0].message
-
-
-def check(root: Path, text: str, *, home: Path) -> Report:
-    """Check the declaration of ``root``, the way the command does."""
-    loaded = load_config([write_config(root, text)])
-    return validate(loaded, sorted(loaded.skillsets), root=root, home=home)
 
 
 def test_the_user_layer_may_point_outside_the_repository(tmp_path: Path, make_skill: WRITE, fake_home: Path) -> None:
@@ -256,6 +250,22 @@ sources = ["./skills"]
     )
     report = validate(loaded, ["base"], root=tmp_path / "repo", home=fake_home)
     assert report.ok
+
+
+def test_a_skillset_kind_source_is_not_checked_by_validate(project: Path, fake_home: Path) -> None:
+    report = check(
+        project,
+        '[skillsets.base]\nsources = [{ path = "./nested", kind = "skillsets" }]\n',
+        home=fake_home,
+    )
+    assert report.ok
+    assert report.reports["base"][0].skipped == "not checked by validate"
+
+
+def check(root: Path, text: str, *, home: Path) -> Report:
+    """Check the declaration of ``root``, the way the command does."""
+    loaded = load_config([write_config(root, text)])
+    return validate(loaded, sorted(loaded.skillsets), root=root, home=home)
 
 
 def test_only_the_named_closure_is_checked(project: Path, make_skill: WRITE, fake_home: Path) -> None:

@@ -4,16 +4,16 @@
 # --skillset <name>.
 
 [skillsets.core]
-sources = ["acme/skill-library/skills/core"]
+sources = ["gh:acme/skill-library/core"]
 
 [skillsets.python]
 title = "Python"
 description = "Core plus Python skills."
 include = ["core"]
-sources = ["acme/skill-library/skills/python"]
+sources = ["gh:acme/skill-library/python"]
 
 [skillsets.typescript]
 title = "TypeScript"
 description = "Core plus TypeScript skills."
 include = ["core"]
-sources = ["acme/skill-library/skills/typescript"]
+sources = ["gh:acme/skill-library/typescript"]

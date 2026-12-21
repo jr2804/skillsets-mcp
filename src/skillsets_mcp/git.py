@@ -7,7 +7,7 @@ import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 from dulwich import porcelain
 from dulwich.client import get_transport_and_path
@@ -16,14 +16,19 @@ from dulwich.objects import ObjectID
 from dulwich.refs import Ref
 from dulwich.repo import Repo
 
-if TYPE_CHECKING:
-    from dulwich.client import DetermineWantsFunc
-
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
 class GitError(Exception):
     """A repository could not be cloned, updated or read."""
+
+
+class _Wants(Protocol):
+    """A determine_wants callback accepted by dulwich's fetch."""
+
+    def __call__(self, refs: Mapping[Ref, ObjectID], depth: int | None = None) -> list[ObjectID]:
+        """Select the object IDs to fetch from the advertised refs."""
+        ...
 
 
 def clone(url: str, target: Path, *, ref: str | None = None) -> None:
@@ -78,7 +83,7 @@ def _fetch(repo: Repo, ref: str | None, *, depth: int | None) -> None:
         porcelain._import_remote_refs(repo.refs, remote_name, result.refs)
 
 
-def _wants(ref: str | None) -> DetermineWantsFunc:
+def _wants(ref: str | None) -> _Wants:
     """A wants callback that selects only 'ref' among the advertised refs."""
 
     def choose(refs: Mapping[Ref, ObjectID], depth: int | None = None) -> list[ObjectID]:

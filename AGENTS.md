@@ -99,11 +99,12 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
 2. **Skillsets are data.** The file layout is `config-hierarchy`'s mise-style
    hierarchy for the application name `skillsets`:
    `Hierarchy.for_app("skillsets", system_root=None, search_parents=False, use_xdg=False)`.
-   Do not re-list or override the file names here — the package owns them. The only
-   table is `[skillsets.<name>]` (`sources`, `include`, `title`, `description`);
-   `examples/{basic,composed}.toml` are the references. A new skillset is a TOML
-   table, not a branch in the CLI. `[groups]` and `[skillset]` are gone for good, with
-   no legacy grammar (`.agents/HISTORY.md`, 2026-12-10).
+   Do not re-list or override the file names here — the package owns them. The tables
+   are `[skillsets.<name>]` (`sources`, `include`, `title`, `description`) and optional
+   `[backends.<name>]` (`url` with `{repo}`, `repo_segments`); `examples/{basic,composed}.toml`
+   are the references. A new skillset or host is TOML data, not a branch in the CLI.
+   `[groups]` and `[skillset]` are gone for good, with no legacy grammar
+   (`.agents/HISTORY.md`, 2026-12-10).
 3. **Declaration order wins.** All files merge into one set of skillsets: the closest
    definition of a `[skillsets.<name>]` table replaces farther ones whole (they are
    never parsed). The `include` order, then the `sources` order, decides the list
@@ -119,15 +120,22 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    or by one listed twice — is an error, never a silent override. `expand_skillsets`,
    `discover_skills` and `merge_reports` must keep that order stable. A relative local
    source resolves against the directory of the file that declared its skillset
-   (`Skillset.base`), never the working directory.
+   (`Skillset.base`), never the working directory. Unprefixed paths are local and
+   strict (no implicit `owner/repo`); git sources name `gh:`/`cb:`/`gl:` or a custom
+   backend, resolve subdirectories below the conventional `skills/` or `skillsets/`
+   root (repository root fallback, `//` forces root), and `kind = "skillsets"` sources
+   are remote declarations resolved recursively. `select`/`exclude` filter by glob or
+   `re:` regex; a strict empty match is an error.
 4. **No validation of our own.** Parsing a skill belongs to FastMCP's `Skill` model
    ("Skill folder 'x' must match its SKILL.md name 'y'"); we wrap its error as
    `CatalogError` and add no second opinion. Only rules FastMCP has no opinion on
-   (duplicate skill names, unknown keys, a `ref` on a local source, an `include`
-   naming an unknown skillset or the same one twice, cycles, and several skillsets
+   (duplicate skill names, unknown keys, a `ref` on a local source, an unknown backend,
+   an invalid pattern, a selection matching nothing, an `include` naming an unknown
+   skillset or the same one twice, local or remote cycles, and several skillsets
    without a choice) get our messages.
 5. **`serve` never fetches.** `serve`, `catalog` and `check` read the cache only;
-   `sync` is the only command that fetches — it materialises shallow checkouts under
+   `sync` is the only command that fetches — it materialises shallow checkouts and
+   remote declarations (including nested `kind = "skillsets"` sources) under
    `SKILLSETS_CACHE` (through dulwich, no git executable) and records commits in
    `skills.lock.toml`; `install` only writes a configuration file. Both MCP surfaces stay
    complete: everything reachable through the skills extension is reachable through
@@ -139,9 +147,11 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    `validate` (alias `validate-skillsets`), `sync`, `install`, their option spellings, the discovery order above, `--skillset`,
    `--to`/`--pin`/`--ref`/`--list`/`--json`/`--force`/`--namespace` for `install`, `--config`/
    `SKILLSETS_CONFIG`, `--cache`/`SKILLSETS_CACHE`, and exit code 1 on any error stay
-   stable unless the change is deliberate. Bare invocation prints help and exits 0
-   (Cyclopts; `tests/test_cli.py` pins the exit codes). `install` names every table
-   it writes `<owner>-<repo>-<skillset>` (`<namespace>-<skillset>` with
+   stable unless the change is deliberate. `--config`/`SKILLSETS_CONFIG` accept files,
+   directories or remote declaration sources (`gh:…`, URLs). Source table keys are
+   `path`, `ref`, `optional`, `kind`, `select`, `exclude`. Bare invocation prints help
+   and exits 0 (Cyclopts; `tests/test_cli.py` pins the exit codes). `install` names
+   every table it writes `<owner>-<repo>-<skillset>` (`<namespace>-<skillset>` with
    `--namespace`), the skillsets it includes too. `validate` checks the declaration
    alone — no cache, no network; `check` resolves the sources against the cache.
 8. **100 % coverage is the gate.** `mise test` (= `uv run pytest`) fails below 100 %,
@@ -173,7 +183,8 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
 15. **Config discovery is an external package.** `config-hierarchy` (PyPI, import
     `config_hierarchy`, source `jr2804/config-hierarchy`) owns discovery, `--config`
     expansion and table merging/overlay. Do not vendor or reimplement it here;
-    `src/skillsets_mcp/config.py` only interprets `[skillsets.<name>]` tables. It uses
+    `src/skillsets_mcp/config.py` only interprets `[skillsets.<name>]` and
+    `[backends.<name>]` tables and resolves remote/local config entries. It uses
     `Hierarchy.for_app(..., system_root=None, search_parents=False, use_xdg=False)`
     to keep the documented hierarchy; turning on parent, system or XDG
     discovery is a deliberate behavior change, not a refactor.

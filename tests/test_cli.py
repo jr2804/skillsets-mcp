@@ -31,8 +31,8 @@ UNSYNCED = "source 'https://github.com/acme/lib/skills' is not synced — run sk
 TWO_REFS = """
 [skillsets.g]
 sources = [
-  { path = "acme/lib", ref = "v1" },
-  { path = "acme/lib", ref = "v2" },
+  { path = "gh:acme/lib", ref = "v1" },
+  { path = "gh:acme/lib", ref = "v2" },
 ]
 """
 
@@ -371,8 +371,8 @@ def test_check_lists_each_ref_of_one_repository_under_its_own_name(tmp_path: Pat
     seed_checkout(cache, tmp_path, second, make_skill, "two")
     run("check", "--config", str(path), "--cache", str(cache))
     out = capsys.readouterr().out
-    assert "  acme/lib@v1: 1 skills" in out
-    assert "  acme/lib@v2: 1 skills" in out
+    assert "  gh:acme/lib@v1: 1 skills" in out
+    assert "  gh:acme/lib@v2: 1 skills" in out
     assert "skillset g — 2 skills" in out
 
 
@@ -383,7 +383,7 @@ def test_check_names_both_refs_when_they_provide_one_skill(tmp_path: Path, make_
     for source in (first, second):
         seed_checkout(cache, tmp_path, source, make_skill, "same")
     run_fail("check", "--config", str(path), "--cache", str(cache))
-    assert "error: skill 'same' is provided by both acme/lib@v1 and acme/lib@v2" in capsys.readouterr().err
+    assert "error: skill 'same' is provided by both gh:acme/lib@v1 and gh:acme/lib@v2" in capsys.readouterr().err
 
 
 def test_validate_accepts_a_clean_declaration(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -408,7 +408,7 @@ def test_validate_reports_a_source_that_does_not_exist(tmp_path: Path, capsys: p
 
 def test_validate_skips_a_git_source(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A git source needs a checkout, so it is reported as not checked — and the rest still is."""
-    path = write(tmp_path / "conf.toml", '[skillsets.test]\nsources = ["acme/lib/skills"]\n')
+    path = write(tmp_path / "conf.toml", '[skillsets.test]\nsources = ["gh:acme/lib/skills"]\n')
     run("validate", "--config", str(path))
     captured = capsys.readouterr()
     assert "not checked without a cache" in captured.err
@@ -522,6 +522,104 @@ def test_sync_prints_the_resolved_commits(tmp_path: Path, skills_root: Path, mon
     assert "skipped optional opt/repo: is not synced" in captured.err
 
 
+def test_sync_materialises_remote_declarations_and_nested_skillsets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cache = tmp_path / "cache"
+    calls: list[str] = []
+
+    def fake_materialise(source: SkillSource, target: Path) -> str:
+        calls.append(source.locator)
+        target.mkdir(parents=True, exist_ok=True)
+        (target / ".git").mkdir(exist_ok=True)
+        if source.locator == "gh:acme/lib":
+            (target / "skillsets.toml").write_text(
+                '[skillsets.top]\nsources = [{ path = "gh:acme/nested", kind = "skillsets" }]\n'
+                '[skillsets.other]\nsources = [{ path = "gh:acme/nested", kind = "skillsets" }]\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+        elif source.locator == "gh:acme/nested":
+            (target / "skillsets.toml").write_text(
+                '[skillsets.leaf]\nsources = ["gh:acme/leaf"]\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+        return "abc123"
+
+    def fake_sync(sources: Iterable[SkillSource], cache_root: Path) -> SyncResult:
+        assert cache_root == cache
+        assert [source.locator for source in sources] == [
+            "gh:acme/lib",
+            "gh:acme/nested",
+            "gh:acme/nested",
+            "gh:acme/leaf",
+        ]
+        return SyncResult(commits={"gh:acme/lib": "abcdef123456"}, skipped=(), lock=None)
+
+    monkeypatch.setattr(commands, "materialise", fake_materialise)
+    monkeypatch.setattr(commands, "sync_sources", fake_sync)
+    run("sync", "--config", "gh:acme/lib", "--cache", str(cache))
+    captured = capsys.readouterr()
+    assert "synced gh:acme/lib at abcdef123456" in captured.out
+    assert calls == ["gh:acme/lib", "gh:acme/nested"]
+
+
+def test_sync_skips_an_optional_skillset_source_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cache = tmp_path / "cache"
+    local = write(
+        tmp_path / "conf.toml",
+        '[skillsets.top]\nsources = [{ path = "gh:acme/opt", kind = "skillsets", optional = true }]\n',
+    )
+
+    def fail(source: SkillSource, target: Path) -> str:
+        raise SyncError("offline")
+
+    monkeypatch.setattr(commands, "materialise", fail)
+    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root: SyncResult(commits={}, skipped=(), lock=None))
+    run("sync", "--config", str(local), "--cache", str(cache))
+    assert "nothing to sync — only local sources" in capsys.readouterr().out
+
+
+def test_sync_fails_for_a_strict_skillset_source_or_a_missing_declaration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cache = tmp_path / "cache"
+    strict = write(
+        tmp_path / "strict.toml",
+        '[skillsets.top]\nsources = [{ path = "gh:acme/nope", kind = "skillsets" }]\n',
+    )
+
+    def fail(source: SkillSource, target: Path) -> str:
+        raise SyncError("offline")
+
+    monkeypatch.setattr(commands, "materialise", fail)
+    run_fail("sync", "--config", str(strict), "--cache", str(cache))
+    assert "error: offline" in capsys.readouterr().err
+    empty = write(
+        tmp_path / "empty.toml",
+        '[skillsets.top]\nsources = [{ path = "./empty", kind = "skillsets" }]\n',
+    )
+    (tmp_path / "empty").mkdir()
+    run_fail("sync", "--config", str(empty), "--cache", str(cache))
+    assert "has no skillsets configuration" in capsys.readouterr().err
+    optional = write(
+        tmp_path / "optional.toml",
+        '[skillsets.top]\nsources = [{ path = "./empty", kind = "skillsets", optional = true }]\n',
+    )
+    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root: SyncResult(commits={}, skipped=(), lock=None))
+    run("sync", "--config", str(optional), "--cache", str(cache))
+    assert "nothing to sync — only local sources" in capsys.readouterr().out
+
+
 def test_sync_reports_a_failure(tmp_path: Path, skills_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     path = write(tmp_path / "conf.toml", config_text(skills_root))
 
@@ -531,6 +629,108 @@ def test_sync_reports_a_failure(tmp_path: Path, skills_root: Path, monkeypatch: 
     monkeypatch.setattr(commands, "sync_sources", fail)
     run_fail("sync", "--config", str(path))
     assert "error: git is not installed" in capsys.readouterr().err
+
+
+def test_sync_reads_remote_declarations_and_nested_skillsets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    declarations = {
+        "gh:acme/lib": (
+            '[skillsets.top]\nsources = [{ path = "gh:acme/nested", kind = "skillsets" }]\n\n'
+            '[skillsets.other]\nsources = [{ path = "gh:acme/nested", kind = "skillsets" }]\n'
+        ),
+        "gh:acme/nested": '[skillsets.leaf]\nsources = ["gh:acme/leaf/skills"]\n',
+    }
+    calls: list[str] = []
+
+    def fake_materialise(source: SkillSource, target: Path) -> str:
+        calls.append(source.locator)
+        target.mkdir(parents=True, exist_ok=True)
+        (target / ".git").mkdir(exist_ok=True)
+        text = declarations.get(source.locator)
+        if text is not None:
+            (target / "skillsets.toml").write_text(text, encoding="utf-8", newline="\n")
+        return "0" * 40
+
+    seen: list[str] = []
+
+    def fake_sync(sources: Iterable[SkillSource], cache_root: Path) -> SyncResult:
+        seen.extend(source.locator for source in sources)
+        return SyncResult(commits={"gh:acme/lib": "a" * 40}, skipped=(), lock=None)
+
+    monkeypatch.setattr(commands, "materialise", fake_materialise)
+    monkeypatch.setattr(commands, "sync_sources", fake_sync)
+    run("sync", "--config", "gh:acme/lib", "--cache", str(tmp_path / "cache"))
+    assert calls == ["gh:acme/lib", "gh:acme/nested"]
+    assert seen == ["gh:acme/lib", "gh:acme/nested", "gh:acme/nested", "gh:acme/leaf/skills"]
+    assert "synced gh:acme/lib at aaaaaaaaaaaa" in capsys.readouterr().out
+
+
+def test_sync_optional_remote_skillset_failure_is_skipped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = write(
+        tmp_path / "conf.toml",
+        '[skillsets.top]\nsources = [{ path = "gh:acme/missing", kind = "skillsets", optional = true }]\n',
+    )
+
+    def fail(source: SkillSource, target: Path) -> str:
+        raise SyncError("offline")
+
+    monkeypatch.setattr(commands, "materialise", fail)
+    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root: SyncResult(commits={}, skipped=(), lock=None))
+    run("sync", "--config", str(path), "--cache", str(tmp_path / "cache"))
+    assert "error:" not in capsys.readouterr().err
+
+
+def test_sync_strict_remote_skillset_failure_is_reported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = write(
+        tmp_path / "conf.toml",
+        '[skillsets.top]\nsources = [{ path = "gh:acme/missing", kind = "skillsets" }]\n',
+    )
+
+    def fail(source: SkillSource, target: Path) -> str:
+        raise SyncError("offline")
+
+    monkeypatch.setattr(commands, "materialise", fail)
+    run_fail("sync", "--config", str(path), "--cache", str(tmp_path / "cache"))
+    assert "error: offline" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("optional", [False, True])
+def test_sync_remote_skillset_without_declaration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    optional: bool,
+) -> None:
+    flag = ", optional = true" if optional else ""
+    path = write(
+        tmp_path / "conf.toml",
+        f'[skillsets.top]\nsources = [{{ path = "gh:acme/empty", kind = "skillsets"{flag} }}]\n',
+    )
+
+    def empty(source: SkillSource, target: Path) -> str:
+        target.mkdir(parents=True, exist_ok=True)
+        (target / ".git").mkdir(exist_ok=True)
+        return "0" * 40
+
+    monkeypatch.setattr(commands, "materialise", empty)
+    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root: SyncResult(commits={}, skipped=(), lock=None))
+    if optional:
+        run("sync", "--config", str(path), "--cache", str(tmp_path / "cache"))
+        assert "error:" not in capsys.readouterr().err
+    else:
+        run_fail("sync", "--config", str(path), "--cache", str(tmp_path / "cache"))
+        assert "has no skillsets configuration" in capsys.readouterr().err
 
 
 def config_text(skills_root: Path) -> str:

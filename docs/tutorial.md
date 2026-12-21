@@ -68,7 +68,7 @@ repositories:
 sources = [
   "./skills/release-notes",
   "./skills/changelog",
-  "acme/skill-library/skills/editorial",
+  "gh:acme/skill-library/editorial",
 ]
 ```
 
@@ -85,7 +85,7 @@ baseline is defined once and reused:
 
 ```toml
 [skillsets.shared]
-sources = ["acme/skill-library/skills/shared"]
+sources = ["gh:acme/skill-library/shared"]
 
 [skillsets.writing]
 include = ["shared"]
@@ -165,7 +165,7 @@ my-project/
 ```toml
 # .config/skillsets/conf.d/10-shared.toml — defined once
 [skillsets.shared]
-sources = ["acme/skill-library/skills/shared"]
+sources = ["gh:acme/skill-library/shared"]
 ```
 
 ```toml
@@ -173,7 +173,7 @@ sources = ["acme/skill-library/skills/shared"]
 [skillsets.writing]
 title = "Writing"
 include = ["shared"]
-sources = ["acme/skill-library/skills/writing"]
+sources = ["gh:acme/skill-library/writing"]
 ```
 
 ```toml
@@ -207,7 +207,7 @@ Git sources are fetched explicitly:
 
 ```console
 $ skillsets-mcp sync
-synced acme/skill-library/skills/shared at 3f2c1ab9d7e4
+synced gh:acme/skill-library/shared at 3f2c1ab9d7e4
 lock: /home/me/.cache/skillsets/skills.lock.toml
 
 $ skillsets-mcp serve --skillset writing
@@ -225,6 +225,42 @@ serving 4 skills for skillset writing over stdio
 An **optional** source (`{ path = "…", optional = true }`) is skipped with a warning
 instead of failing; use it for sources that only some developers have, such as an
 internal repository.
+
+`sync` also materialises remote declaration sources — `--config gh:owner/repo`, a full
+URL, or a `kind = "skillsets"` source — and every nested declaration they reach. The
+declaration files themselves come from the cache, so `serve`, `catalog` and `check`
+still never fetch.
+
+## Source syntax
+
+A source string is one of:
+
+- **local** — absolute, `./`, `../`, `~/`, or any unprefixed relative path. There is
+  no implicit `owner/repo` git shorthand; unprefixed paths are local and strict.
+- **backend-qualified git** — `gh:owner/repo`, `cb:owner/repo`, `gl:group/…`, or a
+  custom `[backends.<name>]` host. Append `@ref` to pin a ref.
+- **full URL** — `https://…`, `git@host:…`, `file://…`, including `/tree/<ref>/<path>`
+  URLs.
+- **a table** for options: `{ path = "…", ref = "…", optional = true, kind = "skills",
+  select = "…", exclude = […] }`.
+
+Repository subdirectories are relative to a conventional root: `skills/` for
+`kind = "skills"` (the default), `skillsets/` for `kind = "skillsets"`. When that
+directory does not exist the repository root is used instead. `//` forces a
+repository-root path (`gh:owner/repo//tools/shared`), and an explicit conventional
+prefix is accepted (`gh:owner/repo/skills/shared`). `gl:` has no fixed repository
+depth: everything after `gl:` is the repository path unless `//` separates a
+subdirectory.
+
+`select` and `exclude` narrow a source's skills by name. Each takes a glob string or
+a list of globs; a pattern starting with `re:` is a regular expression. A strict
+source whose selection matches nothing is an error; an `optional = true` source is
+skipped with a warning.
+
+`kind = "skillsets"` reads the source as a remote declaration rather than a set of
+skills: its configuration files are loaded from the cache, and its skillsets become
+skillsets of the current configuration. It is resolved recursively, with a cycle
+reported as an error.
 
 ## How skills are resolved
 
@@ -325,7 +361,7 @@ A relative source resolves against the directory of the file that declares it, s
 ```toml
 # skillsets.toml — committed
 [skillsets.shared]
-sources = ["acme/skill-library/skills/shared"]
+sources = ["gh:acme/skill-library/shared"]
 
 [skillsets.writing]
 include = ["shared"]
@@ -349,12 +385,12 @@ Declare one skillset per product and register one MCP server per skillset in the
 [skillsets.web]
 title = "Web"
 include = ["shared"]
-sources = ["acme/skill-library/skills/web"]
+sources = ["gh:acme/skill-library/web"]
 
 [skillsets.docs]
 title = "Docs"
 include = ["shared"]
-sources = ["acme/skill-library/skills/docs"]
+sources = ["gh:acme/skill-library/docs"]
 ```
 
 ### A monorepo with nested skill trees
@@ -375,13 +411,33 @@ instead of relying on an implicit order.
 ```toml
 [skillsets.review]
 sources = [
-  { path = "acme/skill-library/skills/review", ref = "v2.1.0" },
-  { path = "acme/experimental-skills", optional = true },
+  { path = "gh:acme/skill-library/review", ref = "v2.1.0" },
+  { path = "gh:acme/experimental-skills", optional = true },
 ]
 ```
 
 The lock file records the resolved commit of every git source, so a `sync` on another
 machine reproduces the same content.
+
+### A custom host and a remote declaration
+
+```toml
+[backends.mine]
+url = "https://git.example.com/{repo}.git"
+repo_segments = 2   # how many leading segments name the repository; omit for the whole path
+
+[skillsets.team]
+sources = [
+  "mine:team/library/guide",
+  { path = "gh:acme/skillsets/team", kind = "skillsets", select = ["team-*"] },
+]
+```
+
+`mine:team/library/guide` resolves `guide` below the conventional `skills/` root in
+that repository.
+The `kind = "skillsets"` source reads the declaration published by
+`acme/skillsets` under its `skillsets/` directory; `select = ["team-*"]` keeps only
+matching skillset names, and `sync` materialises the declaration and its sources.
 
 ## Troubleshooting
 
@@ -396,6 +452,10 @@ machine reproduces the same content.
 | `skillset 'x' includes 'y' twice` | Name each skillset once in an `include` list. |
 | `skillsets form a cycle: a -> b -> a` | Remove the back-reference. |
 | `source '…' is not synced — run skillsets-mcp sync` | Run `sync`, or mark the source `optional = true`. |
+| `source './skills' is a local path and cannot pin a ref` | Remove `ref` or `@ref` from a local path; only git sources can be pinned. |
+| `source '…' names unknown backend 'x' — known: …` | Use a built-in (`gh`, `gl`, `cb`) or declare `[backends.x]`. |
+| `source '…' matched no skills` | `select`/`exclude` matched nothing (or the source is empty); fix the patterns, or mark the source `optional = true`. |
+| `remote skillset sources form a cycle: …` | Remove the back-reference between remote declarations. |
 | `skill 'x' is provided by both … and …` | Two sources provide the same skill name; move one to a skillset the other does not include, or rename one skill. |
 | `skillset 'x' resolved to 0 skills — run skillsets-mcp sync` | Nothing resolved: sync, check the paths, or check that the directories contain `SKILL.md`. A skillset with only local sources drops the `— run …` part. |
 

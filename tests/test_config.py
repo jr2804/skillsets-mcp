@@ -7,13 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from skillsets_mcp.config import config_paths, discover_config, load_config
+from skillsets_mcp.cache import source_dir
+from skillsets_mcp.config import config_entries, config_files, config_paths, discover_config, load_config, load_configuration, remote_config_files
 from skillsets_mcp.errors import ConfigError
-from skillsets_mcp.sources import GitSource, LocalSource
+from skillsets_mcp.sources import GitSource, LocalSource, parse_source
 
 VALID = """
 [skillsets.common]
-sources = ["owner/repo/skills/common"]
+sources = ["gh:owner/repo/common"]
 
 [skillsets.tools]
 sources = [{ path = "/opt/tools", optional = true }]
@@ -116,14 +117,14 @@ def test_load_config(tmp_path: Path) -> None:
     assert skillset.path == path
     common = config.skillsets["common"].sources[0]
     assert isinstance(common, GitSource)
-    assert common.subdir == "skills/common"
+    assert common.subdir == "common"
     tools = config.skillsets["tools"].sources[0]
     assert isinstance(tools, LocalSource)
     assert tools.optional is True
 
 
 def test_metadata_is_optional(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[skillsets.solo]\nsources = ['owner/repo']\n")
+    path = write(tmp_path / "a.toml", "[skillsets.solo]\nsources = ['gh:owner/repo']\n")
     skillset = load_config([path]).select()
     assert skillset.name == "solo"
     assert skillset.title == ""
@@ -131,20 +132,20 @@ def test_metadata_is_optional(tmp_path: Path) -> None:
 
 
 def test_a_closer_definition_replaces_the_whole_table(tmp_path: Path) -> None:
-    first = write(tmp_path / "a.toml", "[skillsets.common]\nsources = ['owner/repo']\ntitle = 'From a'\n")
-    second = write(tmp_path / "b.toml", "[skillsets.common]\nsources = ['owner/other']\n")
+    first = write(tmp_path / "a.toml", "[skillsets.common]\nsources = ['gh:owner/repo']\ntitle = 'From a'\n")
+    second = write(tmp_path / "b.toml", "[skillsets.common]\nsources = ['gh:owner/other']\n")
     config = load_config([first, second])
-    assert config.skillsets["common"].sources[0].locator == "owner/repo"
+    assert config.skillsets["common"].sources[0].locator == "gh:owner/repo"
     assert config.skillsets["common"].title == "From a"
     assert [(item.name, item.path) for item in config.shadowed] == [("common", second)]
 
 
 def test_a_shadowed_definition_is_inert(tmp_path: Path) -> None:
     """A replaced table is never parsed further, so a broken one cannot fail the load."""
-    first = write(tmp_path / "a.toml", "[skillsets.common]\nsources = ['owner/repo']\n")
-    second = write(tmp_path / "b.toml", "[skillsets.common]\nsources = ['owner/other']\nextra = 1\n")
+    first = write(tmp_path / "a.toml", "[skillsets.common]\nsources = ['gh:owner/repo']\n")
+    second = write(tmp_path / "b.toml", "[skillsets.common]\nsources = ['gh:owner/other']\nextra = 1\n")
     config = load_config([first, second])
-    assert config.skillsets["common"].sources[0].locator == "owner/repo"
+    assert config.skillsets["common"].sources[0].locator == "gh:owner/repo"
     assert [item.name for item in config.shadowed] == ["common"]
 
 
@@ -154,7 +155,7 @@ def test_unknown_top_level_key(tmp_path: Path) -> None:
         load_config([path])
 
 
-@pytest.mark.parametrize("text", ["[groups.g]\nsources = ['owner/repo']\n", "[skillset]\nname = 'x'\n"])
+@pytest.mark.parametrize("text", ["[groups.g]\nsources = ['gh:owner/repo']\n", "[skillset]\nname = 'x'\n"])
 def test_the_old_grammar_is_refused(tmp_path: Path, text: str) -> None:
     with pytest.raises(ConfigError, match="unknown key"):
         load_config([write(tmp_path / "a.toml", text)])
@@ -179,14 +180,14 @@ def test_no_skillset(tmp_path: Path) -> None:
 
 
 def test_the_only_root_is_the_default(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[skillsets.base]\nsources = ['owner/repo']\n[skillsets.solo]\ninclude = ['base']\n")
+    path = write(tmp_path / "a.toml", "[skillsets.base]\nsources = ['gh:owner/repo']\n[skillsets.solo]\ninclude = ['base']\n")
     config = load_config([path])
     assert config.roots == ("solo",)
     assert config.select().name == "solo"
 
 
 def test_several_roots_need_a_name(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[skillsets.etsi]\nsources = ['owner/repo']\n[skillsets.3gpp]\nsources = ['owner/other']\n")
+    path = write(tmp_path / "a.toml", "[skillsets.etsi]\nsources = ['gh:owner/repo']\n[skillsets.3gpp]\nsources = ['gh:owner/other']\n")
     config = load_config([path])
     with pytest.raises(ConfigError, match=r"several skillsets can be served \(3gpp, etsi\)"):
         config.select()
@@ -195,13 +196,13 @@ def test_several_roots_need_a_name(tmp_path: Path) -> None:
 
 
 def test_unknown_skillset_lists_the_declared_ones(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[skillsets.solo]\nsources = ['owner/repo']\n")
+    path = write(tmp_path / "a.toml", "[skillsets.solo]\nsources = ['gh:owner/repo']\n")
     with pytest.raises(ConfigError, match="declared: solo"):
         load_config([path]).select("nope")
 
 
 def test_skillset_unknown_key(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[skillsets.x]\nsources = ['owner/repo']\nextra = 1\n")
+    path = write(tmp_path / "a.toml", "[skillsets.x]\nsources = ['gh:owner/repo']\nextra = 1\n")
     with pytest.raises(ConfigError, match="skillset 'x'"):
         load_config([path])
 
@@ -209,7 +210,7 @@ def test_skillset_unknown_key(tmp_path: Path) -> None:
 def test_a_skillset_includes_others(tmp_path: Path) -> None:
     path = write(
         tmp_path / "a.toml",
-        "[skillsets.a]\nsources = ['owner/repo']\n[skillsets.b]\nsources = ['owner/other']\n[skillsets.only]\ninclude = ['a']\n",
+        "[skillsets.a]\nsources = ['gh:owner/repo']\n[skillsets.b]\nsources = ['gh:owner/other']\n[skillsets.only]\ninclude = ['a']\n",
     )
     assert load_config([path]).select("only").include == ("a",)
 
@@ -240,25 +241,25 @@ def test_skillset_sources_type(tmp_path: Path) -> None:
 
 
 def test_skillset_title_empty(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['owner/repo']\ntitle = ' '\n")
+    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['gh:owner/repo']\ntitle = ' '\n")
     with pytest.raises(ConfigError, match="'title' must be a non-empty string"):
         load_config([path])
 
 
 def test_skillset_description_empty(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['owner/repo']\ndescription = ''\n")
+    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['gh:owner/repo']\ndescription = ''\n")
     with pytest.raises(ConfigError, match="'description' must be a non-empty string"):
         load_config([path])
 
 
 def test_include_empty(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['owner/repo']\ninclude = []\n")
+    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['gh:owner/repo']\ninclude = []\n")
     with pytest.raises(ConfigError, match="'include' must be a non-empty list"):
         load_config([path])
 
 
 def test_include_item_type(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['owner/repo']\ninclude = [1]\n")
+    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['gh:owner/repo']\ninclude = [1]\n")
     with pytest.raises(ConfigError, match="must contain non-empty names"):
         load_config([path])
 
@@ -270,13 +271,13 @@ def test_include_of_an_unknown_skillset(tmp_path: Path) -> None:
 
 
 def test_include_twice(tmp_path: Path) -> None:
-    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['owner/repo']\n[skillsets.top]\ninclude = ['g', 'g']\n")
+    path = write(tmp_path / "a.toml", "[skillsets.g]\nsources = ['gh:owner/repo']\n[skillsets.top]\ninclude = ['g', 'g']\n")
     with pytest.raises(ConfigError, match="includes 'g' twice"):
         load_config([path])
 
 
 def test_a_skillset_composes_others(tmp_path: Path) -> None:
-    text = "[skillsets.base]\nsources = ['owner/repo']\n[skillsets.top]\ninclude = ['base']\n"
+    text = "[skillsets.base]\nsources = ['gh:owner/repo']\n[skillsets.top]\ninclude = ['base']\n"
     config = load_config([write(tmp_path / "a.toml", text)])
     assert config.skillsets["top"].sources == ()
     assert config.skillsets["top"].include == ("base",)
@@ -325,6 +326,79 @@ def test_composed_example() -> None:
     assert sorted(config.skillsets) == ["core", "python", "typescript"]
     assert config.select("python").include == ("core",)
     assert config.roots == ("python", "typescript")
+
+
+def test_config_paths_rejects_a_remote_source(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="configuration source gh:acme/lib needs a cache"):
+        config_paths(["gh:acme/lib"], cwd=tmp_path)
+
+
+def test_config_entries_mixes_remote_and_local_sources(tmp_path: Path) -> None:
+    local = write(tmp_path / "conf.toml", VALID)
+    entries = config_entries(["gh:acme/lib", str(local), "https://git.example/tools/skills.git"])
+    assert [entry.locator if isinstance(entry, GitSource) else entry for entry in entries] == [
+        "gh:acme/lib",
+        local,
+        "https://git.example/tools/skills.git",
+    ]
+    remote_only = config_entries(["gh:acme/lib"])
+    assert isinstance(remote_only[0], GitSource)
+    assert remote_only[0].kind == "skillsets"
+
+
+def test_remote_config_files_reads_the_cached_declaration(tmp_path: Path) -> None:
+    source = parse_source("gh:acme/lib", where="conf", default_kind="skillsets")
+    assert isinstance(source, GitSource)
+    cache = tmp_path / "cache"
+    target = source_dir(cache, source)
+    target.mkdir(parents=True)
+    (target / ".git").mkdir()
+    declaration = write(target / "skillsets" / "one.toml", VALID)
+    assert remote_config_files(source, cache) == (declaration,)
+    loaded = load_configuration(["gh:acme/lib"], cache_root=cache)
+    assert "writer" in loaded.skillsets
+    assert config_files([source], cache) == [declaration]
+
+
+def test_remote_config_files_rejects_an_unsynced_or_empty_repository(tmp_path: Path) -> None:
+    source = parse_source("gh:acme/lib", where="conf", default_kind="skillsets")
+    assert isinstance(source, GitSource)
+    cache = tmp_path / "cache"
+    with pytest.raises(ConfigError, match="is not synced"):
+        remote_config_files(source, cache)
+    target = source_dir(cache, source)
+    (target / ".git").mkdir(parents=True)
+    with pytest.raises(ConfigError, match="does not advertise a skillsets configuration"):
+        remote_config_files(source, cache)
+
+
+def test_custom_backend_is_loaded_and_usable(tmp_path: Path) -> None:
+    text = """
+[backends.mine]
+url = "https://git.example/{repo}.git"
+repo_segments = 2
+
+[skillsets.base]
+sources = ["mine:team/repo/extra"]
+"""
+    loaded = load_config([write(tmp_path / "a.toml", text)])
+    assert loaded.backends["mine"].url == "https://git.example/{repo}.git"
+    source = loaded.skillsets["base"].sources[0]
+    assert isinstance(source, GitSource)
+    assert source.url == "https://git.example/team/repo.git"
+    assert source.subdir == "extra"
+
+
+def test_builtin_backend_cannot_be_overridden(tmp_path: Path) -> None:
+    text = """
+[backends.gh]
+url = "https://mirror.example/{repo}.git"
+
+[skillsets.base]
+sources = ["./skills"]
+"""
+    with pytest.raises(ConfigError, match="built-in backend 'gh' cannot be overridden"):
+        load_config([write(tmp_path / "a.toml", text)])
 
 
 def write(path: Path, text: str) -> Path:

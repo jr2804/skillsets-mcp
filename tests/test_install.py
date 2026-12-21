@@ -18,7 +18,7 @@ from skillsets_mcp.sources import LocalSource
 
 CONFIG = """\
 [skillsets.base]
-sources = ["acme/lib/skills/base"]
+sources = ["gh:acme/lib/base"]
 
 [skillsets.layered]
 include = ["base"]
@@ -49,15 +49,15 @@ sources = ["https://gitlab.example/tools/skills"]
 #: `load_config` re-reads, whatever the sources looked like in the repository.
 ROUND_TRIP_CASES = {
     "several-skillsets": (CONFIG, "https://github.com/acme/lib.git"),
-    "local-source": (CONFIG.replace('"acme/lib/skills/base"', '"./skills/base"'), "https://github.com/acme/lib.git"),
+    "local-source": (CONFIG.replace('"gh:acme/lib/base"', '"./skills/base"'), "https://github.com/acme/lib.git"),
     "foreign-ref": (FOREIGN_REF, "https://github.com/acme/lib.git"),
-    "inline-ref": (CONFIG.replace('"https://gitlab.example/tools/skills"', '"acme/other@v1"'), "https://github.com/acme/lib.git"),
+    "inline-ref": (CONFIG.replace('"https://gitlab.example/tools/skills"', '"gh:acme/other@v1"'), "https://github.com/acme/lib.git"),
     "tree-url": (
         CONFIG.replace('"https://gitlab.example/tools/skills"', '"https://gitlab.example/tools/skills/tree/v2/skills/x"'),
         "https://github.com/acme/lib.git",
     ),
-    "repository-root": (CONFIG.replace('"acme/lib/skills/base"', '"."'), "https://github.com/acme/lib.git"),
-    "no-remote": (CONFIG.replace('"acme/lib/skills/base"', '"./skills/base"'), None),
+    "repository-root": (CONFIG.replace('"gh:acme/lib/base"', '"."'), "https://github.com/acme/lib.git"),
+    "no-remote": (CONFIG.replace('"gh:acme/lib/base"', '"./skills/base"'), None),
 }
 
 
@@ -73,27 +73,27 @@ def test_render_round_trips_through_load_config(tmp_path: Path, case: str) -> No
 def test_render_pins_repository_sources(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
     rendered = installer.render(probe, declared(probe), pin="commit")
-    assert 'sources = ["acme/lib/skills/base@abc123"]' in rendered
+    assert 'sources = ["gh:acme/lib/base@abc123"]' in rendered
     assert '[skillsets."acme-lib-base"]' in rendered
 
 
 def test_render_rewrites_local_sources(tmp_path: Path) -> None:
-    text = CONFIG.replace('"acme/lib/skills/base"', '"./skills/base"')
+    text = CONFIG.replace('"gh:acme/lib/base"', '"./skills/base"')
     probe = probe_of(tmp_path, text)
     (probe.root / "skills" / "base").mkdir(parents=True)
     rendered = installer.render(probe, declared(probe), pin="commit")
-    assert 'sources = ["acme/lib/skills/base@abc123"]' in rendered
+    assert 'sources = ["gh:acme/lib/base@abc123"]' in rendered
 
 
 def test_render_rewrites_local_sources_without_a_remote(tmp_path: Path) -> None:
-    text = CONFIG.replace('"acme/lib/skills/base"', '"./skills/base"')
+    text = CONFIG.replace('"gh:acme/lib/base"', '"./skills/base"')
     probe = probe_of(tmp_path, text, url=None)
     rendered = installer.render(probe, declared(probe), pin="commit")
     assert f'sources = ["{(probe.root / "skills" / "base").as_posix()}"]' in rendered
 
 
 def test_render_rejects_local_sources_outside(tmp_path: Path) -> None:
-    text = CONFIG.replace('"acme/lib/skills/base"', '"../outside"')
+    text = CONFIG.replace('"gh:acme/lib/base"', '"../outside"')
     probe = probe_of(tmp_path, text)
     with pytest.raises(ConfigError, match="outside the repository"):
         installer.render(probe, declared(probe), pin="commit")
@@ -120,7 +120,7 @@ def test_render_resolves_a_relative_source_from_the_declaring_file(tmp_path: Pat
         config=load_config([file]),
     )
     rendered = installer.render(probe, declared(probe), pin="commit")
-    assert 'sources = ["acme/lib/skills/base@abc123"]' in rendered
+    assert 'sources = ["gh:acme/lib/base@abc123"]' in rendered
 
 
 def test_render_still_rejects_a_relative_source_escaping_from_a_subdirectory(tmp_path: Path) -> None:
@@ -136,7 +136,7 @@ def test_render_still_rejects_a_relative_source_escaping_from_a_subdirectory(tmp
 
 
 def test_render_rejects_a_file_url_source(tmp_path: Path) -> None:
-    text = CONFIG.replace('"acme/lib/skills/base"', '"file:///etc/skills"')
+    text = CONFIG.replace('"gh:acme/lib/base"', '"file:///etc/skills"')
     probe = probe_of(tmp_path, text)
     with pytest.raises(ConfigError, match="local path, not a repository"):
         installer.render(probe, declared(probe), pin="commit")
@@ -153,16 +153,62 @@ def test_render_keeps_foreign_sources(tmp_path: Path) -> None:
 
 
 def test_render_keeps_a_foreign_subdirectory_source(tmp_path: Path) -> None:
-    text = CONFIG.replace('"https://gitlab.example/tools/skills"', '{ path = "acme/other/skills", optional = true }')
+    text = CONFIG.replace('"https://gitlab.example/tools/skills"', '{ path = "gh:acme/other/extra", optional = true }')
     probe = probe_of(tmp_path, text)
     rendered = installer.render(probe, declared(probe), pin="commit")
-    assert '{ path = "acme/other/skills", optional = true }' in rendered
+    assert '{ path = "gh:acme/other/extra", optional = true }' in rendered
     assert sorted(round_trip(tmp_path, probe, declared(probe)).skillsets) == [
         "acme-lib-alpha",
         "acme-lib-base",
         "acme-lib-beta",
         "acme-lib-layered",
     ]
+
+
+def test_source_signature_ignores_a_path_pin_and_keeps_options() -> None:
+    first = installer._source_signature({"path": "gh:acme/lib/base@abc", "optional": True})
+    second = installer._source_signature({"path": "gh:acme/lib/base@def", "optional": True})
+    assert first == second
+    assert installer._source_signature({"path": "gh:acme/lib/base@abc", "optional": True}) != installer._source_signature({"path": "gh:acme/lib/base@abc"})
+
+
+def test_render_foreign_url_with_options_and_kind(tmp_path: Path) -> None:
+    text = (
+        "[skillsets.all]\n"
+        'sources = [{ path = "https://gitlab.example/tools/skills", optional = true, '
+        'select = ["a*", "b*"], exclude = "re:^c" }, '
+        '{ path = "https://gitlab.example/tools/other", kind = "skillsets" }]\n'
+    )
+    probe = probe_of(tmp_path, text)
+    rendered = installer.render(probe, declared(probe), pin="commit")
+    assert '{ path = "https://gitlab.example/tools/skills", optional = true, select = ["a*", "b*"], exclude = "re:^c" }' in rendered
+    assert '{ path = "https://gitlab.example/tools/other", kind = "skillsets" }' in rendered
+
+
+def test_render_unknown_host_falls_back_to_url_locators(tmp_path: Path) -> None:
+    url = "https://git.example.com/acme/lib.git"
+    text = (
+        '[skillsets.plain]\nsources = ["https://git.example.com/acme/lib.git"]\n\n'
+        '[skillsets.sub]\nsources = ["https://git.example.com/acme/lib/tree/main/skills/base"]\n\n'
+        '[skillsets.local]\nsources = ["./skills/base"]\n\n'
+        '[skillsets.root]\nsources = ["."]\n'
+    )
+    probe = probe_of(tmp_path, text, url=url)
+    (probe.root / "skills" / "base").mkdir(parents=True)
+    rendered = installer.render(probe, declared(probe), pin="commit")
+    assert "https://git.example.com/acme/lib.git@abc123" in rendered
+    assert "https://git.example.com/acme/lib/tree/abc123/skills/base" in rendered
+    assert "https://git.example.com/acme/lib.git@abc123" in rendered
+    pinned_none = installer.render(probe, declared(probe), pin="none")
+    assert "https://git.example.com/acme/lib.git" in pinned_none
+    assert installer._backend_for_url(None, {}) is None
+
+
+def test_render_same_repo_by_url_uses_the_matching_backend(tmp_path: Path) -> None:
+    text = '[skillsets.all]\nsources = ["https://github.com/acme/lib/tree/main/skills/base"]\n'
+    probe = probe_of(tmp_path, text)
+    rendered = installer.render(probe, declared(probe), pin="commit")
+    assert 'sources = ["gh:acme/lib//skills/base@abc123"]' in rendered
 
 
 def test_render_shares_children_once(tmp_path: Path) -> None:
@@ -186,7 +232,7 @@ def test_render_namespaces_every_name(tmp_path: Path) -> None:
     assert '[skillsets."acme-layered"]' in rendered
     assert 'include = ["acme-base"]' in rendered
     assert '[skillsets."acme-alpha"]' in rendered
-    assert "acme/lib/skills/base@abc123" in rendered
+    assert "gh:acme/lib/base@abc123" in rendered
     assert "acme-acme-lib" not in rendered
 
 
@@ -430,7 +476,7 @@ def test_probe_rejects_a_local_source(tmp_path: Path) -> None:
 
 def test_probe_rejects_a_ref_twice(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="names a ref twice"):
-        installer.probe("acme/lib@v1", ref="v2")
+        installer.probe("gh:acme/lib@v1", ref="v2")
 
 
 def test_probe_clones_a_git_url(tmp_path: Path) -> None:
@@ -473,7 +519,7 @@ def test_install_writes_pins_and_is_idempotent(tmp_path: Path) -> None:
     written, written_names, changed, _ = installer.install(str(root), to=target)
     assert (written, written_names, changed) == (target, names, True)
     text = target.read_text(encoding="utf-8")
-    assert f"acme/lib/skills/base@{installer.probe(str(root)).commit}" in text
+    assert f"gh:acme/lib/base@{installer.probe(str(root)).commit}" in text
     assert installer.install(str(root), to=target) == (target, names, False, False)
 
 
@@ -628,9 +674,9 @@ def test_install_repins_after_the_checkout_moved(tmp_path: Path) -> None:
     result = installer.install(str(root), to=target, skillset="alpha")
     assert result == (target, ("acme-lib-base", "acme-lib-alpha"), True, True)
     after = target.read_text(encoding="utf-8")
-    assert f"skills/base@{first}" in before
-    assert f"skills/base@{second}" in after
-    assert f"skills/base@{first}" not in after
+    assert f"gh:acme/lib/base@{first}" in before
+    assert f"gh:acme/lib/base@{second}" in after
+    assert f"gh:acme/lib/base@{first}" not in after
 
 
 def test_install_repins_only_the_sources_the_selected_skillset_names(tmp_path: Path) -> None:
@@ -655,12 +701,12 @@ def test_install_repins_only_the_sources_the_selected_skillset_names(tmp_path: P
     after = target.read_text(encoding="utf-8")
     assert "Beta Writer, locally titled" in after
     assert "gitlab.example/tools/skills" in after
-    assert f"skills/base@{second}" in after
+    assert f"gh:acme/lib/base@{second}" in after
 
 
 def test_repin_keeps_a_pin_the_fresh_render_does_not_name() -> None:
     existing = f'{installer.MARKER} from acme/lib@aaa.\n\n[skillsets.x]\nsources = ["other/lib/skills@bbb"]\n'
-    fresh = f'{installer.MARKER} from acme/lib@ccc.\n\n[skillsets.y]\nsources = ["acme/lib/skills@ddd"]\n'
+    fresh = f'{installer.MARKER} from acme/lib@ccc.\n\n[skillsets.y]\nsources = ["gh:acme/lib@ddd"]\n'
     text, moved = installer._repin(existing, fresh)
     assert not moved
     assert installer._pins(text) == (("other/lib/skills", "bbb"),)
@@ -712,7 +758,7 @@ def test_install_refuses_a_same_owner_table_whose_definition_diverged(tmp_path: 
     target = tmp_path / "installed.toml"
     installer.install(str(root), to=target, skillset="alpha")
     text = target.read_text(encoding="utf-8")
-    before = text.replace('"acme/lib/skills/base@', '"acme/lib/skills/moved@')
+    before = text.replace('"gh:acme/lib/base@', '"acme/lib/skills/moved@')
     assert before != text
     target.write_text(before, encoding="utf-8", newline="\n")
     with pytest.raises(ConfigError, match="with different sources"):
@@ -749,9 +795,9 @@ def test_install_refuses_a_same_owner_table_whose_include_list_diverged(tmp_path
 def test_without_pin_agrees_with_the_source_parser() -> None:
     """`_diverged` compares locators, so stripping a pin must be the parser's own rule."""
     for locator in (
-        "acme/lib/skills/base@v1",
+        "gh:acme/lib/base@v1",
         "acme/lib/home/me@host",
-        "acme/lib/skills/base",
+        "gh:acme/lib/base",
         "https://gitlab.example/tools/skills@main",
         "git@github.com:acme/lib.git",
     ):
@@ -833,7 +879,7 @@ def test_remove_leaves_a_missing_checkout_alone(tmp_path: Path) -> None:
 
 def test_installable_refuses_what_install_would(tmp_path: Path) -> None:
     """`--list` must not advertise a repository `install` would reject."""
-    text = CONFIG.replace('"acme/lib/skills/base"', '"../outside"')
+    text = CONFIG.replace('"gh:acme/lib/base"', '"../outside"')
     probe = probe_of(tmp_path, text)
     with pytest.raises(ConfigError, match="outside the repository"):
         installer.installable(probe)
@@ -845,8 +891,8 @@ def test_describe_counts_and_reports_unresolved(tmp_path: Path) -> None:
     probe = probe_of(tmp_path)
     lines = installer.describe(probe, cache_root=tmp_path / "cache")
     alpha = next(line for line in lines if line.startswith("alpha — Alpha Writer"))
-    assert "(2 skillset(s), source 'acme/lib/skills/base' is not synced" in alpha
-    local = probe_of(tmp_path, CONFIG.replace('"acme/lib/skills/base"', '"skills"'))
+    assert "(2 skillset(s), source 'gh:acme/lib/base' is not synced" in alpha
+    local = probe_of(tmp_path, CONFIG.replace('"gh:acme/lib/base"', '"skills"'))
     skill = local.root / "skills" / "alpha"
     skill.mkdir(parents=True, exist_ok=True)
     (skill / "SKILL.md").write_text("---\nname: alpha\ndescription: A test skill.\n---\n\n# alpha\n", encoding="utf-8", newline="\n")

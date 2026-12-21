@@ -9,10 +9,11 @@ from pathlib import Path
 
 from fastmcp import Skill
 
+from skillsets_mcp import declaration
 from skillsets_mcp.cache import source_dir
-from skillsets_mcp.config import Config, Skillset
-from skillsets_mcp.errors import CatalogError
-from skillsets_mcp.sources import GitSource, LocalSource, SkillSource
+from skillsets_mcp.config import Config, Skillset, load_config
+from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError
+from skillsets_mcp.sources import GitSource, LocalSource, SkillSource, conventional_root, is_selected
 
 SKILL_FILE = "SKILL.md"
 MAX_DEPTH = 3
@@ -43,12 +44,48 @@ def resolve_skillset(config: Config, cache_root: Path, name: str | None = None) 
     skillset = config.select(name)
     reports: list[SourceReport] = []
     for included in expand_skillsets(config.skillsets, [skillset.name]):
-        reports.extend(resolve_sources(included, cache_root))
+        reports.extend(_resolve_sources(included, cache_root, stack=()))
     merged = merge_reports(reports)
     if not merged:
         hint = " — run skillsets-mcp sync" if any(isinstance(report.source, GitSource) for report in reports) else ""
         raise CatalogError(f"skillset {skillset.name!r} resolved to 0 skills{hint}")
     return Resolution(skillset=skillset, sources=tuple(reports), skills=tuple(merged.values()))
+
+
+def resolve_sources(skillset: Skillset, cache_root: Path) -> list[SourceReport]:
+    """Resolve the sources one skillset declares itself, in declaration order."""
+    return _resolve_sources(skillset, cache_root, stack=())
+
+
+def declaration_files(source: SkillSource, cache_root: Path, *, base: Path | None = None) -> tuple[Path, ...]:
+    """The declaration files a ``kind = "skillsets"`` source points at, when readable."""
+    if isinstance(source, LocalSource):
+        path = source.path.expanduser()
+        if not path.is_absolute() and base is not None:
+            path = base / path
+        if not path.exists():
+            return ()
+        return _declaration_files(source, path)
+    checkout = source_dir(cache_root, source)
+    if not (checkout / ".git").is_dir():
+        return ()
+    return _declaration_files(source, checkout)
+
+
+def merge_reports(reports: Sequence[SourceReport]) -> dict[str, Skill]:
+    """Merge skills by name; a name provided twice is an error, not a shadow."""
+    merged: dict[str, Skill] = {}
+    origins: dict[str, str] = {}
+    for report in reports:
+        for skill in report.skills:
+            kept = origins.get(skill.name)
+            if kept is not None:
+                if kept == report.source.locator:
+                    raise CatalogError(f"skill {skill.name!r} is provided twice by {kept}")
+                raise CatalogError(f"skill {skill.name!r} is provided by both {kept} and {report.source.locator}")
+            merged[skill.name] = skill
+            origins[skill.name] = report.source.locator
+    return merged
 
 
 def expand_skillsets(skillsets: Mapping[str, Skillset], names: Sequence[str]) -> list[Skillset]:
@@ -70,16 +107,23 @@ def expand_skillsets(skillsets: Mapping[str, Skillset], names: Sequence[str]) ->
     return expanded
 
 
-def resolve_sources(skillset: Skillset, cache_root: Path) -> list[SourceReport]:
-    """Resolve the sources one skillset declares itself, in declaration order."""
+def _resolve_sources(skillset: Skillset, cache_root: Path, *, stack: tuple[str, ...]) -> list[SourceReport]:
     reports: list[SourceReport] = []
     for source in skillset.sources:
-        root, reason = source_root(source, cache_root, base=skillset.base)
-        if root is None:
-            reports.append(SourceReport(skillset=skillset.name, source=source, root=None, skipped=reason))
+        if source.kind == "skillsets":
+            try:
+                reports.extend(_resolve_skillset_source(skillset, source, cache_root, stack=stack))
+            except SkillsetsError as exc:
+                if not source.optional:
+                    raise
+                reports.append(SourceReport(skillset=skillset.name, source=source, root=None, skipped=str(exc)))
             continue
         try:
-            found = discover_skills(root)
+            root, reason = source_root(source, cache_root, base=skillset.base)
+            if root is None:
+                reports.append(SourceReport(skillset=skillset.name, source=source, root=None, skipped=reason))
+                continue
+            found = filter_skills(discover_skills(root), source)
         except CatalogError as exc:
             if not source.optional:
                 raise
@@ -87,6 +131,17 @@ def resolve_sources(skillset: Skillset, cache_root: Path) -> list[SourceReport]:
             continue
         reports.append(SourceReport(skillset=skillset.name, source=source, root=root, skills=tuple(found)))
     return reports
+
+
+def filter_skills(skills: Sequence[Skill], source: SkillSource) -> list[Skill]:
+    """Apply a source's ``select`` and ``exclude`` patterns to the discovered skill names."""
+    selected = [skill for skill in skills if is_selected(skill.name, source.select, source.exclude)]
+    if not selected and (source.select or source.exclude):
+        detail = "matched no skills"
+        if source.optional:
+            raise CatalogError(detail)
+        raise CatalogError(f"source {source.locator!r} {detail}")
+    return selected
 
 
 def source_root(source: SkillSource, cache_root: Path, *, base: Path | None = None) -> tuple[Path | None, str | None]:
@@ -97,6 +152,11 @@ def source_root(source: SkillSource, cache_root: Path, *, base: Path | None = No
     the directory the command happened to be run from. Without ``base`` (a skillset
     assembled in code) the path keeps its historical meaning: relative to the
     working directory.
+
+    A repository source resolves its path below the conventional root for its kind
+    (``skills/`` or ``skillsets/``) when that directory exists, else below the
+    repository root; a path that explicitly started at the repository root does not
+    consult the conventional directory.
     """
     if isinstance(source, LocalSource):
         path = source.path.expanduser()
@@ -108,10 +168,82 @@ def source_root(source: SkillSource, cache_root: Path, *, base: Path | None = No
     target = source_dir(cache_root, source)
     if not (target / ".git").is_dir():
         return _unavailable(source, "is not synced — run skillsets-mcp sync")
-    root = target / source.subdir if source.subdir else target
+    if source.kind == "skillsets":
+        return target, None
+    root_name = conventional_root(source.kind)
+    if source.from_root:
+        base_dir = target
+        display = source.subdir
+    else:
+        conventional = target / root_name
+        base_dir = conventional if conventional.is_dir() else target
+        display = f"{root_name}/{source.subdir}" if source.subdir and conventional.is_dir() else source.subdir
+    root = base_dir / source.subdir if source.subdir else base_dir
     if not root.is_dir():
-        return _unavailable(source, f"has no directory {source.subdir!r} in the checkout")
+        return _unavailable(source, f"has no directory {display!r} in the checkout")
     return root, None
+
+
+def _resolve_skillset_source(
+    skillset: Skillset,
+    source: SkillSource,
+    cache_root: Path,
+    *,
+    stack: tuple[str, ...],
+) -> list[SourceReport]:
+    """Resolve the remote skillsets a ``kind = "skillsets"`` source selects."""
+    if source.locator in stack:
+        cycle = " -> ".join((*stack, source.locator))
+        raise CatalogError(f"remote skillset sources form a cycle: {cycle}")
+    if isinstance(source, LocalSource):
+        path = source.path.expanduser()
+        if not path.is_absolute() and skillset.base is not None:
+            path = skillset.base / path
+        if not path.exists():
+            _root, reason = _unavailable(source, f"does not exist: {path}")
+            return [SourceReport(skillset=skillset.name, source=source, root=None, skipped=reason)]
+        checkout = path
+    else:
+        checkout = source_dir(cache_root, source)
+        if not (checkout / ".git").is_dir():
+            _root, reason = _unavailable(source, "is not synced — run skillsets-mcp sync")
+            return [SourceReport(skillset=skillset.name, source=source, root=None, skipped=reason)]
+    files = _declaration_files(source, checkout)
+    if not files:
+        expected = ", ".join(declaration.SPELLINGS)
+        raise CatalogError(f"source {source.locator!r} does not advertise a skillsets configuration — looked for {expected}")
+    try:
+        remote = load_config(files)
+    except ConfigError as exc:
+        raise CatalogError(f"source {source.locator!r}: {exc}") from exc
+    selected = [name for name in sorted(remote.skillsets) if is_selected(name, source.select, source.exclude)]
+    if not selected:
+        detail = "matched no skillsets"
+        if source.optional:
+            raise CatalogError(detail)
+        raise CatalogError(f"source {source.locator!r} {detail}")
+    nested: list[SourceReport] = []
+    next_stack = (*stack, source.locator)
+    for item in expand_skillsets(remote.skillsets, selected):
+        nested.extend(_resolve_sources(item, cache_root, stack=next_stack))
+    return nested
+
+
+def _declaration_files(source: SkillSource, checkout: Path) -> tuple[Path, ...]:
+    if isinstance(source, LocalSource):
+        if checkout.is_file():
+            return (checkout,)
+        files = declaration.source_files(checkout, subdir=None, from_root=False, conventional="skillsets", include_local=True)
+        if files:
+            return files
+        return tuple(sorted(path for path in checkout.glob("*.toml") if path.is_file()))
+    return declaration.source_files(
+        checkout,
+        subdir=source.subdir,
+        from_root=source.from_root,
+        conventional="skillsets",
+        include_local=False,
+    )
 
 
 def discover_skills(root: Path) -> list[Skill]:
@@ -129,22 +261,6 @@ def discover_skills(root: Path) -> list[Skill]:
             dirnames.clear()
     found.sort(key=lambda path: (len(path.relative_to(root).parts), str(path.relative_to(root)).lower()))
     return [_load(path) for path in found]
-
-
-def merge_reports(reports: Sequence[SourceReport]) -> dict[str, Skill]:
-    """Merge skills by name; a name provided twice is an error, not a shadow."""
-    merged: dict[str, Skill] = {}
-    origins: dict[str, str] = {}
-    for report in reports:
-        for skill in report.skills:
-            kept = origins.get(skill.name)
-            if kept is not None:
-                if kept == report.source.locator:
-                    raise CatalogError(f"skill {skill.name!r} is provided twice by {kept}")
-                raise CatalogError(f"skill {skill.name!r} is provided by both {kept} and {report.source.locator}")
-            merged[skill.name] = skill
-            origins[skill.name] = report.source.locator
-    return merged
 
 
 def _unavailable(source: SkillSource, reason: str) -> tuple[None, str]:

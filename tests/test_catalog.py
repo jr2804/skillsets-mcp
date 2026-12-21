@@ -117,12 +117,12 @@ def test_source_root_git_synced(tmp_path: Path) -> None:
 
 
 def test_source_root_git_subdir(tmp_path: Path) -> None:
-    source = git(subdir="skills/x")
+    source = git(subdir="x")
     target = source_dir(tmp_path, source)
     (target / ".git").mkdir(parents=True)
-    with pytest.raises(CatalogError, match="has no directory 'skills/x'"):
+    with pytest.raises(CatalogError, match="has no directory 'x'"):
         source_root(source, tmp_path)
-    assert source_root(git(subdir="skills/x", optional=True), tmp_path) == (None, "has no directory 'skills/x' in the checkout")
+    assert source_root(git(subdir="x", optional=True), tmp_path) == (None, "has no directory 'x' in the checkout")
     (target / "skills" / "x").mkdir(parents=True)
     assert source_root(source, tmp_path) == (target / "skills" / "x", None)
 

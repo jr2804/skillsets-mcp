@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from skillsets_mcp import git
-from skillsets_mcp.catalog import SourceReport, discover_skills, expand_skillsets, merge_reports
+from skillsets_mcp.catalog import SourceReport, discover_skills, expand_skillsets, filter_skills, merge_reports
 from skillsets_mcp.config import HIERARCHY, Config, Skillset
 from skillsets_mcp.errors import CatalogError
 from skillsets_mcp.sources import GitSource, LocalSource, SkillSource
@@ -113,6 +113,10 @@ def _check_source(skillset: Skillset, source: SkillSource, *, root: Path, home: 
         return _Checked(
             report=SourceReport(skillset=skillset.name, source=source, root=None, skipped=_NEEDS_CACHE),
         )
+    if source.kind == "skillsets":
+        return _Checked(
+            report=SourceReport(skillset=skillset.name, source=source, root=None, skipped="not checked by validate"),
+        )
     path = _resolve(source, skillset, root)
     anchor = _anchor(skillset.path, root, home)
     if not path.is_relative_to(anchor):
@@ -127,11 +131,13 @@ def _check_source(skillset: Skillset, source: SkillSource, *, root: Path, home: 
             finding=None if source.optional else f"source {source.locator!r} {missing}",
         )
     try:
-        skills = tuple(discover_skills(path))
+        skills = tuple(filter_skills(discover_skills(path), source))
     except CatalogError as exc:
+        message = str(exc)
+        finding = None if source.optional else (message if message.startswith("source ") else f"source {source.locator!r}: {message}")
         return _Checked(
-            report=SourceReport(skillset=skillset.name, source=source, root=path, skipped=str(exc)),
-            finding=f"source {source.locator!r}: {exc}",
+            report=SourceReport(skillset=skillset.name, source=source, root=path, skipped=message),
+            finding=finding,
         )
     return _Checked(report=SourceReport(skillset=skillset.name, source=source, root=path, skills=skills))
 

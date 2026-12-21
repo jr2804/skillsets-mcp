@@ -8,32 +8,116 @@ from typing import Any, cast
 import pytest
 
 from skillsets_mcp.errors import ConfigError
-from skillsets_mcp.sources import GitSource, LocalSource, parse_source
+from skillsets_mcp.sources import Backend, GitSource, LocalSource, is_selected, parse_source, validate_backend
 
 
-def test_github_shorthand() -> None:
-    source = parse_source("owner/repo", where="conf")
-    assert source == GitSource(locator="owner/repo", url="https://github.com/owner/repo.git")
+def test_github_backend() -> None:
+    source = parse_source("gh:owner/repo", where="conf")
+    assert source == GitSource(
+        locator="gh:owner/repo",
+        url="https://github.com/owner/repo.git",
+        backend="gh",
+        repo_path="owner/repo",
+    )
 
 
-def test_github_shorthand_with_dot_git() -> None:
-    source = parse_source("owner/repo.git", where="conf")
+def test_codeberg_backend() -> None:
+    source = parse_source("cb:owner/repo", where="conf")
     assert isinstance(source, GitSource)
-    assert source.url == "https://github.com/owner/repo.git"
+    assert source.url == "https://codeberg.org/owner/repo.git"
 
 
-def test_github_shorthand_with_subdirs_and_ref() -> None:
-    source = parse_source("owner/repo/skills/deeper@v1.2.0", where="conf")
+def test_gitlab_backend_allows_nested_groups() -> None:
+    source = parse_source("gl:group/sub/repo//other/path", where="conf")
+    assert isinstance(source, GitSource)
+    assert source.url == "https://gitlab.com/group/sub/repo.git"
+    assert source.repo_path == "group/sub/repo"
+    assert source.subdir == "other/path"
+    assert source.from_root is True
+
+
+def test_github_backend_with_subdir_and_ref() -> None:
+    source = parse_source("gh:owner/repo/deeper@v1.2.0", where="conf")
+    assert isinstance(source, GitSource)
+    assert source.subdir == "deeper"
+    assert source.ref == "v1.2.0"
+    assert source.locator == "gh:owner/repo/deeper@v1.2.0"
+
+
+def test_github_backend_conventional_skills_prefix_is_stripped() -> None:
+    source = parse_source("gh:owner/repo/skills/deeper", where="conf")
+    assert isinstance(source, GitSource)
+    assert source.subdir == "deeper"
+    assert source.from_root is False
+
+
+def test_github_backend_double_slash_forces_repository_root() -> None:
+    source = parse_source("gh:owner/repo//skills/deeper", where="conf")
     assert isinstance(source, GitSource)
     assert source.subdir == "skills/deeper"
-    assert source.ref == "v1.2.0"
-    assert source.locator == "owner/repo/skills/deeper@v1.2.0"
+    assert source.from_root is True
 
 
-def test_github_shorthand_with_subdirs() -> None:
-    source = parse_source("owner/repo/a/b", where="conf")
+def test_skillset_kind_uses_skillsets_conventional_root() -> None:
+    source = parse_source("gh:owner/repo/3gpp", where="conf", default_kind="skillsets")
     assert isinstance(source, GitSource)
-    assert source.subdir == "a/b"
+    assert source.kind == "skillsets"
+    assert source.subdir == "3gpp"
+    explicit = parse_source("gh:owner/repo/skillsets/3gpp", where="conf", default_kind="skillsets")
+    assert isinstance(explicit, GitSource)
+    assert explicit.subdir == "3gpp"
+
+
+def test_backend_needs_repository_path() -> None:
+    with pytest.raises(ConfigError, match="needs a repository path after gh:"):
+        parse_source("gh:owner", where="conf")
+
+
+def test_unknown_backend() -> None:
+    with pytest.raises(ConfigError, match="unknown backend 'nope' — known: cb, gh, gl"):
+        parse_source("nope:owner/repo", where="conf")
+
+
+def test_custom_backend() -> None:
+    backends = {"local": Backend("local", "https://git.example/{repo}.git", 2)}
+    source = parse_source("local:team/repo/sub", where="conf", backends=backends)
+    assert isinstance(source, GitSource)
+    assert source.url == "https://git.example/team/repo.git"
+    assert source.subdir == "sub"
+
+
+def test_backend_invalid_repository_path() -> None:
+    with pytest.raises(ConfigError, match="invalid repository path"):
+        parse_source("gh:owner/../repo", where="conf")
+
+
+def test_validate_backend() -> None:
+    assert validate_backend("mine", {"url": "https://git.example/{repo}.git"}, "conf") == Backend(
+        "mine",
+        "https://git.example/{repo}.git",
+    )
+    assert validate_backend("mine", {"url": "https://git.example/{repo}.git", "repo_segments": 2}, "conf").repo_segments == 2
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({}, "'url' must be a non-empty string"),
+        ({"url": ""}, "'url' must be a non-empty string"),
+        ({"url": "https://git.example/repo"}, "must contain \\{repo\\}"),
+        ({"url": "https://git.example/{repo}", "repo_segments": 0}, "positive integer"),
+        ({"url": "https://git.example/{repo}", "repo_segments": True}, "positive integer"),
+        ({"url": "https://git.example/{repo}", "colour": "x"}, "unknown key"),
+    ],
+)
+def test_validate_backend_refusals(body: dict[str, Any], message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        validate_backend("mine", body, "conf")
+
+
+def test_validate_backend_name() -> None:
+    with pytest.raises(ConfigError, match="backend name"):
+        validate_backend("Bad", {"url": "https://git.example/{repo}"}, "conf")
 
 
 def test_full_url() -> None:
@@ -47,6 +131,7 @@ def test_tree_url() -> None:
     assert source.url == "https://github.com/owner/repo"
     assert source.ref == "main"
     assert source.subdir == "skills/x"
+    assert source.from_root is True
 
 
 def test_gitlab_tree_url() -> None:
@@ -55,6 +140,7 @@ def test_gitlab_tree_url() -> None:
     assert source.url == "https://forge.etsi.org/rep/a/b"
     assert source.ref == "main"
     assert source.subdir == "skills/c"
+    assert source.from_root is True
 
 
 def test_tree_url_without_path_is_rejected() -> None:
@@ -102,12 +188,41 @@ def test_local_path_inline_ref_is_refused() -> None:
 
 
 def test_table_form() -> None:
-    source = parse_source({"path": "owner/repo/skills/x", "ref": "dev", "optional": True}, where="conf")
+    source = parse_source({"path": "gh:owner/repo/skills/x", "ref": "dev", "optional": True}, where="conf")
     assert isinstance(source, GitSource)
-    assert source.locator == "owner/repo/skills/x@dev"
+    assert source.locator == "gh:owner/repo/skills/x@dev"
     assert source.ref == "dev"
     assert source.optional is True
-    assert source.subdir == "skills/x"
+    assert source.subdir == "x"
+
+
+def test_table_select_exclude_and_kind() -> None:
+    source = parse_source(
+        {"path": "gh:owner/repo", "kind": "skillsets", "select": "3gpp", "exclude": ["re:^old-", "tmp-*"]},
+        where="conf",
+    )
+    assert isinstance(source, GitSource)
+    assert source.kind == "skillsets"
+    assert source.select == ("3gpp",)
+    assert source.exclude == ("re:^old-", "tmp-*")
+    assert is_selected("3gpp", source.select, source.exclude)
+    assert not is_selected("old-x", source.select, source.exclude)
+
+
+def test_invalid_kind() -> None:
+    with pytest.raises(ConfigError, match="invalid 'kind'"):
+        parse_source({"path": "gh:owner/repo", "kind": "other"}, where="conf")
+
+
+@pytest.mark.parametrize("value", [3, [], [""], ["ok", 3]])
+def test_invalid_patterns(value: object) -> None:
+    with pytest.raises(ConfigError, match="invalid 'select'"):
+        parse_source({"path": "gh:owner/repo", "select": value}, where="conf")
+
+
+def test_invalid_regex_pattern() -> None:
+    with pytest.raises(ConfigError, match="invalid regex"):
+        parse_source({"path": "gh:owner/repo", "exclude": "re:("}, where="conf")
 
 
 def test_table_ref_becomes_part_of_the_name() -> None:
@@ -121,17 +236,17 @@ def test_table_ref_becomes_part_of_the_name() -> None:
 
 
 def test_a_ref_the_locator_already_spells_is_not_repeated() -> None:
-    inline = parse_source({"path": "owner/repo@v1"}, where="conf")
+    inline = parse_source({"path": "gh:owner/repo@v1"}, where="conf")
     tree = parse_source({"path": "https://github.com/owner/repo/tree/v1/skills"}, where="conf")
     assert isinstance(inline, GitSource)
-    assert inline.locator == "owner/repo@v1"
+    assert inline.locator == "gh:owner/repo@v1"
     assert isinstance(tree, GitSource)
     assert tree.locator == "https://github.com/owner/repo/tree/v1/skills"
 
 
 def test_table_unknown_key() -> None:
     with pytest.raises(ConfigError, match="unknown source key"):
-        parse_source({"path": "owner/repo", "branch": "dev"}, where="conf")
+        parse_source({"path": "gh:owner/repo", "branch": "dev"}, where="conf")
 
 
 def test_table_needs_path() -> None:
@@ -141,12 +256,12 @@ def test_table_needs_path() -> None:
 
 def test_table_ref_type() -> None:
     with pytest.raises(ConfigError, match="non-string 'ref'"):
-        parse_source({"path": "owner/repo", "ref": 3}, where="conf")
+        parse_source({"path": "gh:owner/repo", "ref": 3}, where="conf")
 
 
 def test_table_optional_type() -> None:
     with pytest.raises(ConfigError, match="non-boolean 'optional'"):
-        parse_source({"path": "owner/repo", "optional": "yes"}, where="conf")
+        parse_source({"path": "gh:owner/repo", "optional": "yes"}, where="conf")
 
 
 def test_wrong_type() -> None:
@@ -161,17 +276,17 @@ def test_empty_source() -> None:
 
 def test_ref_twice() -> None:
     with pytest.raises(ConfigError, match="names a ref twice"):
-        parse_source({"path": "owner/repo@v1", "ref": "v2"}, where="conf")
+        parse_source({"path": "gh:owner/repo@v1", "ref": "v2"}, where="conf")
 
 
 def test_invalid_subdir() -> None:
     with pytest.raises(ConfigError, match="invalid subdirectory"):
-        parse_source(r"owner/repo/../x".replace("..", "."), where="conf")
+        parse_source("gh:owner/repo/./x", where="conf")
     with pytest.raises(ConfigError, match="invalid subdirectory"):
-        parse_source("owner/repo/a//b", where="conf")
+        parse_source("gh:owner/repo/a//b", where="conf")
 
 
 def test_backslash_subdir() -> None:
-    source = parse_source(r"owner/repo/a\b", where="conf")
+    source = parse_source(r"gh:owner/repo/a\b", where="conf")
     assert isinstance(source, GitSource)
     assert source.subdir == "a/b"

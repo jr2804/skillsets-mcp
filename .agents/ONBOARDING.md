@@ -13,8 +13,12 @@ fragments in reverse alphabetical order. The package owns the file names and the
 write targets. Every file merges into one set of **skillsets** (`[skillsets.<name>]`:
 git or local sources, optionally including other skillsets); the closest definition of
 a name wins, and `--skillset` picks the one a server offers when several can be
-served. `sync` fetches git sources
-into a cache and `serve` runs one MCP server for the discovered skillset. Works with
+served. Git sources name a backend (`gh:`, `cb:`, `gl:`, or `[backends.<name>]`) or a
+full URL; unprefixed paths are local and strict. Conventional `skills/` and
+`skillsets/` roots, `select`/`exclude` filters, and recursive `kind = "skillsets"`
+remote declarations are described in `README.md`. `sync` fetches git sources and
+remote declarations into a cache and `serve` runs one MCP server for the discovered
+skillset. Works with
 any agent-skills repository; the reference configurations are
 `examples/{basic,composed}.toml`. Skill
 bodies live in those repositories — this repo owns the server, the source resolution,
@@ -34,7 +38,7 @@ mise all        # test → lint → typecheck → spell → format → format-md
 uv run skillsets-mcp sync --config examples/basic.toml   # fetch the git sources
 uv run skillsets-mcp catalog --config examples/basic.toml  # list the skills
 uv run skillsets-mcp check --config examples/basic.toml  # validate every skillset
-uv run skillsets-mcp install --list jr2804/sdo-skills  # inspect a repository
+uv run skillsets-mcp install --list gh:jr2804/sdo-skills  # inspect a repository
 ```
 
 ## Entry points (read these first)
@@ -69,7 +73,7 @@ uv run skillsets-mcp install --list jr2804/sdo-skills  # inspect a repository
 | `serve` | Run the MCP server for the configured skillset (`--config`, `--cache`, `--transport`, `--host`, `--port`) |
 | `catalog` | List the skills the configured skillset resolves to |
 | `check` | Validate every skillset, report missing sources, duplicate skills, broken `include` lists and shadowed skillsets |
-| `sync` | Fetch every git source into the cache and write `skills.lock.toml` |
+| `sync` | Fetch every git source and remote declaration into the cache and write `skills.lock.toml` |
 | `install` | Probe a repository, render a pinned configuration and write it to `conf.d` (`--list`, `--skillset`, `--to`, `--pin`, `--ref`, `--force`) |
 
 Configuration comes from the discovery hierarchy above, or from `--config`
