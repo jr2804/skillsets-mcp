@@ -53,9 +53,11 @@ include = ["common"]
 sources = ["gh:jr2804/sdo-skills/3gpp"]
 ```
 
-Point a host at that directory and the merge is visible to it. `sync` materialises every
-git source of the configuration under `~/.cache/skillsets`; `serve`, `catalog` and
-`check` then read that cache and never fetch:
+Point a host at that directory and the merge is visible to it. The first `serve` (or
+`catalog`) clones every git source the served skillset needs into `~/.cache/skillsets`,
+so no manual `sync` is needed beforehand; later runs read those checkouts without
+fetching. `sync` is the explicit fetch: it updates the checkouts, materialises remote
+declarations and records the resolved commits in `skills.lock.toml`:
 
 ```console
 $ uvx skillsets-mcp sync --config ~/src/sdo-skills/skillsets
@@ -104,8 +106,8 @@ into your global configuration and prints a fragment you can paste: see
 With this configuration the `3gpp` skillset serves 13 skills — the five `sdo-*` skills
 of `common` and the eight `3gpp-*` ones. The `etsi-tools` skillset holds one optional
 source; had it been unreachable, `sync` would have printed `skipped optional …` and
-carried on instead of failing. `sync` records every commit in `skills.lock.toml`, and
-`serve`, `catalog` and `check` read that lock and the cache, never the network:
+carried on instead of failing. `sync` records every commit in `skills.lock.toml`;
+after that, `serve`, `catalog` and `check` read the cached checkouts without fetching:
 
 ```console
 $ uvx skillsets-mcp catalog --config ~/src/sdo-skills/skillsets --skillset 3gpp
@@ -115,9 +117,9 @@ skillset 3gpp — 13 skills
   [… 11 more, one line per skill …]
 ```
 
-`sync` is the only command that fetches, so `serve` on a cold cache stops with
-`error: source 'gh:jr2804/sdo-skills/common' is not synced — run skillsets-mcp sync`
-instead of cloning behind your back.
+`check` never fetches, so on a cold cache it reports
+`error: source 'gh:jr2804/sdo-skills/common' is not synced — run skillsets-mcp sync`;
+`serve` and `catalog` clone the missing checkout instead.
 
 ## Contents
 
@@ -130,7 +132,7 @@ instead of cloning behind your back.
   - [3. Compose skillsets](#3-compose-skillsets)
   - [4. Declare several skillsets](#4-declare-several-skillsets)
   - [5. Split the configuration across files](#5-split-the-configuration-across-files)
-  - [6. Sync once, serve offline](#6-sync-once-serve-offline)
+  - [6. Clone on first use, sync to update](#6-clone-on-first-use-sync-to-update)
   - [Source syntax](#source-syntax)
 - [Configuration discovery](#configuration-discovery)
 - [Where a repository declares its skillsets](#where-a-repository-declares-its-skillsets)
@@ -322,7 +324,7 @@ overridden ones.
 The same mechanism gives you personal overrides: keep the shared `skillsets.toml` in
 git and add `skillsets.local.toml` with extra skillsets or a closer definition of one.
 
-### 6. Sync once, serve offline
+### 6. Clone on first use, sync to update
 
 Git sources are fetched explicitly:
 
@@ -612,17 +614,19 @@ the same content, one file at a time.
 
 | Command                      | Does                                                       |
 | ---------------------------- | ---------------------------------------------------------- |
-| `serve`                      | Serve a skillset (`--skillset`) over stdio (default) or `--transport http` |
-| `catalog`                    | List a skillset's (`--skillset`) skills, in order |
-| `check`                      | Validate every declared skillset |
+| `serve`                      | Serve a skillset (`--skillset`) over stdio (default) or `--transport http`; clones a missing source |
+| `catalog`                    | List a skillset's (`--skillset`) skills, in order; clones a missing source |
+| `check`                      | Validate every declared skillset (reads the cache only) |
 | `validate`                  | Check the declaration alone — no cache, no network (`--skillset`) |
-| `sync`                       | Fetch git sources and remote declarations, and write the lock file |
+| `sync`                       | Update the cached git sources and remote declarations, and write the lock file |
 | `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--json`, `--skillset`, `--namespace`, `--to`, `--pin`, `--ref`, `--force`) |
 
 `check` is the gate to run before serving: it reports missing strict sources, skipped
 optional ones, invalid skills, duplicate names, skillsets that fail, shadowed
 definitions and skillsets that resolve to zero skills — and exits 1 when anything is
-wrong.
+wrong. `serve` and `catalog` clone a git source whose checkout is missing from the
+cache and never fetch or update one that is already there, so a host starts on a fresh
+machine and a synced machine serves offline; `sync` is what updates the checkouts.
 
 `validate` (also spelled `validate-skillsets`) checks the declaration without
 resolving it — no cache, no network, nothing fetched. It refuses a local source that

@@ -47,6 +47,19 @@ def sync_sources(sources: Iterable[SkillSource], cache_root: Path) -> SyncResult
     return SyncResult(commits=dict(commits), skipped=tuple(skipped), lock=lock)
 
 
+def ensure_cached(source: GitSource, target: Path) -> None:
+    """Clone ``source`` into ``target`` unless a checkout is already there.
+
+    ``serve`` and ``catalog`` call this so a machine with an empty cache works
+    without a manual ``sync``, while an existing checkout is never fetched or
+    updated here: a synced machine starts with no network access. ``sync`` is
+    what updates checkouts and records the commits in ``skills.lock.toml``.
+    """
+    if (target / ".git").is_dir():
+        return
+    materialise(source, target)
+
+
 def materialise(source: GitSource, target: Path) -> str:
     """Clone or update one source and return the checked-out commit."""
     if target.exists() and not (target / ".git").is_dir():

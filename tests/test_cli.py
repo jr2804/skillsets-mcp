@@ -15,6 +15,7 @@ import pytest
 
 from skillsets_mcp import __version__
 from skillsets_mcp import install as installer
+from skillsets_mcp import sync as sync_module
 from skillsets_mcp.cache import source_dir
 from skillsets_mcp.cli import commands
 from skillsets_mcp.cli.app import app, main
@@ -190,6 +191,162 @@ def test_serve_rejects_a_broken_configuration(tmp_path: Path, capsys: pytest.Cap
     path = write(tmp_path / "conf.toml", "nope = [")
     run_fail("serve", "--config", str(path))
     assert "error:" in capsys.readouterr().err
+
+
+def test_serve_clones_a_missing_source_on_first_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stub: Recorder, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A host starting `serve` on a fresh machine must not need a manual `sync` first."""
+    cache = tmp_path / "cache"
+    path = write(tmp_path / "conf.toml", '[skillsets.test]\nsources = ["gh:acme/lib/skills"]\n')
+    cloned: list[str] = []
+
+    def fake_ensure(source: GitSource, target: Path) -> None:
+        cloned.append(source.locator)
+        (target / ".git").mkdir(parents=True)
+        write(target / "skills" / "fresh" / "SKILL.md", "---\nname: fresh\ndescription: A fresh skill.\n---\n")
+
+    monkeypatch.setattr(commands, "ensure_cached", fake_ensure)
+    run("serve", "--config", str(path), "--cache", str(cache))
+    assert cloned == ["gh:acme/lib/skills"]
+    assert stub.calls == [{"transport": "stdio"}]
+    assert "serving 1 skills for skillset test over stdio" in capsys.readouterr().err
+
+
+def test_catalog_clones_a_missing_source_on_first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    cache = tmp_path / "cache"
+    path = write(tmp_path / "conf.toml", '[skillsets.test]\nsources = ["gh:acme/lib/skills"]\n')
+    cloned: list[str] = []
+
+    def fake_ensure(source: GitSource, target: Path) -> None:
+        cloned.append(source.locator)
+        (target / ".git").mkdir(parents=True)
+        write(target / "skills" / "fresh" / "SKILL.md", "---\nname: fresh\ndescription: A fresh skill.\n---\n")
+
+    monkeypatch.setattr(commands, "ensure_cached", fake_ensure)
+    run("catalog", "--config", str(path), "--cache", str(cache))
+    assert cloned == ["gh:acme/lib/skills"]
+    out = capsys.readouterr().out
+    assert "skillset test — 1 skills" in out
+    assert "fresh" in out
+
+
+def test_serve_never_updates_a_cached_checkout(
+    tmp_path: Path, make_skill: WRITE, monkeypatch: pytest.MonkeyPatch, stub: Recorder, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An existing checkout is served without a fetch, so a synced machine works offline."""
+    cache = tmp_path / "cache"
+    path = write(tmp_path / "conf.toml", '[skillsets.test]\nsources = ["gh:acme/lib/skills"]\n')
+    source = load_config([path]).skillsets["test"].sources[0]
+    assert isinstance(source, GitSource)
+    seed_checkout(cache, tmp_path, source, make_skill, "cached")
+
+    def fail(*args: object, **kwargs: object) -> str:
+        raise AssertionError("an existing checkout must not be fetched")
+
+    monkeypatch.setattr(sync_module, "materialise", fail)
+    run("serve", "--config", str(path), "--cache", str(cache))
+    assert stub.calls == [{"transport": "stdio"}]
+    assert "serving 1 skills for skillset test over stdio" in capsys.readouterr().err
+
+
+def test_serve_bootstraps_a_remote_configuration_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stub: Recorder, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A repository named as the configuration is cloned before it is read."""
+    cache = tmp_path / "cache"
+    cloned: list[str] = []
+
+    def fake_ensure(source: GitSource, target: Path) -> None:
+        cloned.append(source.locator)
+        (target / ".git").mkdir(parents=True)
+        if source.locator == "gh:acme/lib":
+            write(target / "skillsets.toml", '[skillsets.remote]\nsources = ["gh:acme/data/skills"]\n')
+        else:
+            write(target / "skills" / "remote-skill" / "SKILL.md", "---\nname: remote-skill\ndescription: A remote skill.\n---\n")
+
+    monkeypatch.setattr(commands, "ensure_cached", fake_ensure)
+    run("serve", "--config", "gh:acme/lib", "--cache", str(cache))
+    assert cloned == ["gh:acme/lib", "gh:acme/data/skills"]
+    assert stub.calls == [{"transport": "stdio"}]
+
+
+def test_serve_clones_the_sources_of_a_remote_declaration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stub: Recorder, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A `kind = "skillsets"` source brings the repositories its selected skillsets name."""
+    cache = tmp_path / "cache"
+    path = write(
+        tmp_path / "conf.toml",
+        '[skillsets.test]\nsources = [{ path = "gh:acme/lib", kind = "skillsets", select = "leaf" }]\n',
+    )
+    cloned: list[str] = []
+
+    def fake_ensure(source: GitSource, target: Path) -> None:
+        cloned.append(source.locator)
+        (target / ".git").mkdir(parents=True)
+        if source.locator == "gh:acme/lib":
+            write(
+                target / "skillsets.toml",
+                '[skillsets.leaf]\nsources = ["gh:acme/inner/skills"]\n\n[skillsets.other]\nsources = ["gh:acme/unused/skills"]\n',
+            )
+        else:
+            write(target / "skills" / "inner" / "SKILL.md", "---\nname: inner\ndescription: An inner skill.\n---\n")
+
+    monkeypatch.setattr(commands, "ensure_cached", fake_ensure)
+    run("serve", "--config", str(path), "--cache", str(cache))
+    assert cloned == ["gh:acme/lib", "gh:acme/inner/skills"]
+    assert stub.calls == [{"transport": "stdio"}]
+    assert "serving 1 skills" in capsys.readouterr().err
+
+
+def test_serve_leaves_a_circular_remote_declaration_to_the_resolver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cache = tmp_path / "cache"
+    path = write(
+        tmp_path / "conf.toml",
+        '[skillsets.test]\nsources = [{ path = "gh:acme/loop", kind = "skillsets" }]\n',
+    )
+
+    def fake_ensure(source: GitSource, target: Path) -> None:
+        (target / ".git").mkdir(parents=True, exist_ok=True)
+        write(target / "skillsets.toml", '[skillsets.leaf]\nsources = [{ path = "gh:acme/loop", kind = "skillsets" }]\n')
+
+    monkeypatch.setattr(commands, "ensure_cached", fake_ensure)
+    run_fail("serve", "--config", str(path), "--cache", str(cache))
+    assert "remote skillset sources form a cycle" in capsys.readouterr().err
+
+
+def test_serve_leaves_a_missing_remote_declaration_to_the_resolver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    cache = tmp_path / "cache"
+    path = write(
+        tmp_path / "conf.toml",
+        '[skillsets.test]\nsources = [{ path = "gh:acme/empty", kind = "skillsets" }]\n',
+    )
+
+    def fake_ensure(source: GitSource, target: Path) -> None:
+        (target / ".git").mkdir(parents=True)
+
+    monkeypatch.setattr(commands, "ensure_cached", fake_ensure)
+    run_fail("serve", "--config", str(path), "--cache", str(cache))
+    assert "does not advertise a skillsets configuration" in capsys.readouterr().err
+
+
+def test_serve_leaves_a_broken_remote_declaration_to_the_resolver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    cache = tmp_path / "cache"
+    path = write(
+        tmp_path / "conf.toml",
+        '[skillsets.test]\nsources = [{ path = "gh:acme/broken", kind = "skillsets" }]\n',
+    )
+
+    def fake_ensure(source: GitSource, target: Path) -> None:
+        (target / ".git").mkdir(parents=True)
+        write(target / "skillsets.toml", '[skillsets.leaf]\nsources = ["./skills"]\nunknown = true\n')
+
+    monkeypatch.setattr(commands, "ensure_cached", fake_ensure)
+    run_fail("serve", "--config", str(path), "--cache", str(cache))
+    assert "source 'gh:acme/broken'" in capsys.readouterr().err
 
 
 def test_check_counts(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -70,15 +70,17 @@ uv run skillsets-mcp install --list gh:jr2804/sdo-skills  # inspect a repository
 
 | Command | Purpose |
 | ------- | ------- |
-| `serve` | Run the MCP server for the configured skillset (`--config`, `--cache`, `--transport`, `--host`, `--port`) |
-| `catalog` | List the skills the configured skillset resolves to |
+| `serve` | Run the MCP server for the configured skillset (`--config`, `--cache`, `--transport`, `--host`, `--port`), cloning a missing source first |
+| `catalog` | List the skills the configured skillset resolves to, cloning a missing source first |
 | `check` | Validate every skillset, report missing sources, duplicate skills, broken `include` lists and shadowed skillsets |
-| `sync` | Fetch every git source and remote declaration into the cache and write `skills.lock.toml` |
+| `sync` | Update the cached git sources and remote declarations, and write `skills.lock.toml` |
 | `install` | Probe a repository, render a pinned configuration and write it to `conf.d` (`--list`, `--skillset`, `--to`, `--pin`, `--ref`, `--force`) |
 
 Configuration comes from the discovery hierarchy above, or from `--config`
 (repeatable) / `SKILLSETS_CONFIG`; the cache from `--cache`, `SKILLSETS_CACHE`, or
-`~/.cache/skillsets`. `serve` never fetches: run `sync` first (or use local sources).
+`~/.cache/skillsets`. `serve` and `catalog` clone a source whose checkout is missing and
+never update a cached one; `sync` updates the checkouts and writes the lock; `check`
+reads the cache only.
 
 ## Issue tracker (beads)
 

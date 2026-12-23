@@ -12,7 +12,7 @@ from skillsets_mcp import sync as sync_module
 from skillsets_mcp.cache import source_dir
 from skillsets_mcp.errors import SyncError
 from skillsets_mcp.sources import GitSource, LocalSource, parse_source
-from skillsets_mcp.sync import materialise, sync_sources
+from skillsets_mcp.sync import ensure_cached, materialise, sync_sources
 
 SOURCE = GitSource(locator="owner/repo/skills/x", url="https://github.com/owner/repo.git", subdir="skills/x")
 
@@ -24,6 +24,27 @@ def test_materialise_clones_a_new_checkout(tmp_path: Path, monkeypatch: pytest.M
     target = tmp_path / "cache" / "repo"
     assert materialise(SOURCE, target) == "abc123"
     assert calls == [("https://github.com/owner/repo.git", str(target), None)]
+
+
+def test_ensure_cached_clones_a_missing_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(sync_module.git, "clone", lambda url, target, *, ref=None: calls.append((url, str(target))))
+    monkeypatch.setattr(sync_module.git, "head", lambda target: "abc123")
+    target = tmp_path / "cache" / "repo"
+    ensure_cached(SOURCE, target)
+    assert calls == [("https://github.com/owner/repo.git", str(target))]
+
+
+def test_ensure_cached_leaves_an_existing_checkout_untouched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: object, **kwargs: object) -> str:
+        raise AssertionError("an existing checkout must not be fetched")
+
+    monkeypatch.setattr(sync_module.git, "update", fail)
+    monkeypatch.setattr(sync_module.git, "clone", fail)
+    target = tmp_path / "repo"
+    (target / ".git").mkdir(parents=True)
+    ensure_cached(SOURCE, target)
+    assert target.exists()
 
 
 def test_materialise_updates_an_existing_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

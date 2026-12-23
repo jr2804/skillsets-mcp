@@ -21,11 +21,11 @@ from skillsets_mcp.catalog import (
     resolve_sources,
 )
 from skillsets_mcp.cli import args
-from skillsets_mcp.config import Config, config_entries, config_files, config_paths, load_config, load_configuration
+from skillsets_mcp.config import Config, Skillset, config_entries, config_files, config_paths, load_config, load_configuration
 from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError, SyncError
 from skillsets_mcp.server import build_server
-from skillsets_mcp.sources import GitSource, SkillSource
-from skillsets_mcp.sync import materialise, sync_sources
+from skillsets_mcp.sources import GitSource, SkillSource, is_selected
+from skillsets_mcp.sync import ensure_cached, materialise, sync_sources
 
 #: How every unsynced-source refusal ends; the one phrase ``sync`` can actually fix.
 _SYNC = "run skillsets-mcp sync"
@@ -40,7 +40,7 @@ def catalog(
     """List the skills one skillset serves."""
     try:
         cache_root = resolve_cache(cache)
-        loaded = load_configuration(config, cache_root=cache_root)
+        loaded = _bootstrap(config, cache_root, skillset)
         resolution = resolve_skillset(loaded, cache_root, skillset)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
@@ -380,7 +380,7 @@ def serve(
     """Serve one skillset over stdio or http."""
     try:
         cache_root = resolve_cache(cache)
-        loaded = load_configuration(config, cache_root=cache_root)
+        loaded = _bootstrap(config, cache_root, skillset)
         resolution = resolve_skillset(loaded, cache_root, skillset)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
@@ -392,6 +392,56 @@ def serve(
         mcp.run(transport="stdio")
     else:
         mcp.run(transport="http", host=host, port=port)
+
+
+def _bootstrap(config: args.ConfigOption, cache_root: Path, skillset: str | None) -> Config:
+    """Load the configuration, cloning the checkouts the chosen skillset needs and the cache lacks.
+
+    ``serve`` and ``catalog`` are the entry points a host starts first, so an empty
+    cache must not need a manual ``sync`` beforehand. Only a missing checkout is
+    cloned: an existing one is never fetched or updated here, so a synced machine
+    starts without network access. ``sync`` stays the command that moves pins and
+    writes ``skills.lock.toml``.
+    """
+    entries = config_entries(config)
+    for entry in entries:
+        if isinstance(entry, GitSource):
+            ensure_cached(entry, source_dir(cache_root, entry))
+    loaded = load_config(config_files(entries, cache_root))
+    _ensure_closure(loaded, cache_root, skillset)
+    return loaded
+
+
+def _ensure_closure(loaded: Config, cache_root: Path, skillset: str | None) -> None:
+    """Clone every repository the chosen skillset reads that the cache does not hold."""
+    name = loaded.select(skillset).name
+    for item in expand_skillsets(loaded.skillsets, [name]):
+        for source in item.sources:
+            _ensure_source(item, source, cache_root, stack=())
+
+
+def _ensure_source(skillset: Skillset, source: SkillSource, cache_root: Path, *, stack: tuple[str, ...]) -> None:
+    """Clone ``source`` when it is missing, then descend into a remote declaration it names.
+
+    A declaration that cannot be read — circular, broken, or naming no skillset —
+    is left to the resolver, which reports it with the right message; this pass
+    only fills the cache so there is something to read.
+    """
+    if isinstance(source, GitSource):
+        ensure_cached(source, source_dir(cache_root, source))
+    if source.kind != "skillsets" or source.locator in stack:
+        return
+    files = declaration_files(source, cache_root, base=skillset.base)
+    if not files:
+        return
+    try:
+        remote = load_config(files)
+    except ConfigError:
+        return
+    selected = [name for name in sorted(remote.skillsets) if is_selected(name, source.select, source.exclude)]
+    for item in expand_skillsets(remote.skillsets, selected):
+        for nested in item.sources:
+            _ensure_source(item, nested, cache_root, stack=(*stack, source.locator))
 
 
 def _needs_sync(config: Config, names: Sequence[str], *, cache_root: Path) -> bool:

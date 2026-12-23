@@ -20,7 +20,7 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | Source parsing         | `src/skillsets_mcp/sources.py`                                  | `parse_source`, `GitSource`, `LocalSource`, `Backend`, `BUILTIN_BACKENDS`, `validate_backend` |
 | Cache and lock         | `src/skillsets_mcp/cache.py`                                    | `CACHE_ENV`, `LOCK_NAME`, `source_dir`, `write_lock` |
 | Git access             | `src/skillsets_mcp/git.py`                                      | `clone`, `update`, `head`, `origin`, `tag_at_head`, `repo_root` (dulwich) |
-| Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`                  |
+| Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`, `ensure_cached` |
 | Skill resolution       | `src/skillsets_mcp/catalog.py`                                  | `SKILL_FILE`, `MAX_DEPTH`, `expand_skillsets`, `resolve_sources`, `resolve_skillset`, `declaration_files`, `filter_skills`, `discover_skills` |
 | Declaration check      | `src/skillsets_mcp/validate.py`                                 | `validate`, `members`, `repository_root`, `Report`, `Finding` — no cache, no network |
 | MCP surface            | `src/skillsets_mcp/server.py`                                   | `build_server`, `list_skills`, `read_skill`    |

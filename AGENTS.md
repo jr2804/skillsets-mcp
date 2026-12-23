@@ -133,11 +133,14 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    an invalid pattern, a selection matching nothing, an `include` naming an unknown
    skillset or the same one twice, local or remote cycles, and several skillsets
    without a choice) get our messages.
-5. **`serve` never fetches.** `serve`, `catalog` and `check` read the cache only;
-   `sync` is the only command that fetches — it materialises shallow checkouts and
-   remote declarations (including nested `kind = "skillsets"` sources) under
-   `SKILLSETS_CACHE` (through dulwich, no git executable) and records commits in
-   `skills.lock.toml`; `install` only writes a configuration file. Both MCP surfaces stay
+5. **`serve` and `catalog` bootstrap; `sync` updates.** `serve` and `catalog` clone a
+   git source only when its checkout is missing from `SKILLSETS_CACHE` — `serve` is
+   what a host launches, so a fresh machine needs no manual `sync` — and never fetch
+   or update an existing checkout, so a synced machine starts offline. `sync` is the
+   only command that updates checkouts and records their commits in
+   `skills.lock.toml`; it also materialises remote declarations (including nested
+   `kind = "skillsets"` sources) through dulwich, no git executable. `check` reads the
+   cache only; `install` only writes a configuration file. Both MCP surfaces stay
    complete: everything reachable through the skills extension is reachable through
    `read_skill`.
 6. **Only `server.py` builds the server.** `catalog.py` may use the FastMCP `Skill`

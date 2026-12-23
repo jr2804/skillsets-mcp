@@ -201,9 +201,11 @@ The practical use is an overlay: commit the team's `skillsets.toml` and let each
 developer add `skillsets.local.toml` with extra skillsets or a closer definition of
 one. Nothing needs to be forked.
 
-## 6. Sync once, serve offline
+## 6. Clone on first use, sync to update
 
-Git sources are fetched explicitly:
+The first `serve` or `catalog` clones every git source the served skillset needs — no
+manual `sync` beforehand — and later runs read the cache without fetching. `sync` is
+the explicit update:
 
 ```console
 $ skillsets-mcp sync
@@ -216,10 +218,13 @@ serving 4 skills for skillset writing over stdio
 
 `sync` writes one shallow checkout per repository and ref under `~/.cache/skillsets`
 (`--cache` or `SKILLSETS_CACHE` override it) and records the resolved commits in
-`skills.lock.toml`. `serve`, `catalog` and `check` only read the cache:
+`skills.lock.toml`. `serve` and `catalog` clone a source whose checkout is missing —
+so a fresh machine works without a manual `sync` — and never update one that is
+already there:
 
-- offline starts work,
-- a missing checkout fails with `source '…' is not synced — run skillsets-mcp sync`,
+- offline starts work once the cache holds the sources,
+- `sync` is the update: `serve` and `catalog` never fetch an existing checkout,
+- `check` never fetches and reports `source '…' is not synced — run skillsets-mcp sync`,
 - local sources never need a sync.
 
 An **optional** source (`{ path = "…", optional = true }`) is skipped with a warning
@@ -228,8 +233,8 @@ internal repository.
 
 `sync` also materialises remote declaration sources — `--config gh:owner/repo`, a full
 URL, or a `kind = "skillsets"` source — and every nested declaration they reach. The
-declaration files themselves come from the cache, so `serve`, `catalog` and `check`
-still never fetch.
+declaration files themselves come from the cache; `serve` and `catalog` clone a missing
+declaration on the way, and `check` reports it as not synced.
 
 ## Source syntax
 
@@ -272,7 +277,8 @@ Resolution is a small, predictable pipeline:
 4. Resolve every source:
    - a local path is used as is, and a relative one is resolved from the directory of
      the configuration file that declared the skillset;
-   - a git source is read from the cache (never fetched here);
+   - a git source is read from the cache; `serve` and `catalog` clone a missing one
+     before this step and never update an existing one;
    - a source path with a `SKILL.md` is one skill;
    - a container is scanned up to three levels; a `SKILL.md` at a shallower level stops
      the scan below it, so the shallowest skill shadows a deeper one.
@@ -451,7 +457,7 @@ matching skillset names, and `sync` materialises the declaration and its sources
 | `skillset 'x' includes unknown skillset(s) … — known: …` | `include` names a skillset no file declares; check the table key it spells. |
 | `skillset 'x' includes 'y' twice` | Name each skillset once in an `include` list. |
 | `skillsets form a cycle: a -> b -> a` | Remove the back-reference. |
-| `source '…' is not synced — run skillsets-mcp sync` | Run `sync`, or mark the source `optional = true`. |
+| `source '…' is not synced — run skillsets-mcp sync` | Reported by `check`; `serve` and `catalog` clone a missing checkout themselves. Run `sync`, or mark the source `optional = true`. |
 | `source './skills' is a local path and cannot pin a ref` | Remove `ref` or `@ref` from a local path; only git sources can be pinned. |
 | `source '…' names unknown backend 'x' — known: …` | Use a built-in (`gh`, `gl`, `cb`) or declare `[backends.x]`. |
 | `source '…' matched no skills` | `select`/`exclude` matched nothing (or the source is empty); fix the patterns, or mark the source `optional = true`. |
