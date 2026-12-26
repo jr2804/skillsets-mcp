@@ -6,13 +6,15 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from fastmcp import Client, FastMCP
+from fastmcp import Client, FastMCP, Skill
 from fastmcp.exceptions import ToolError
 from fastmcp.skills import SkillsClientExtension
 from fastmcp.skills.models import GetSkillParams, GetSkillRequest, GetSkillResult, ListSkillsParams, ListSkillsRequest, ListSkillsResult
 
-from skillsets_mcp.catalog import discover_skills
-from skillsets_mcp.config import Skillset
+from skillsets_mcp import declaration, manage
+from skillsets_mcp.catalog import discover_skills, resolve_skillset
+from skillsets_mcp.config import Skillset, load_config
+from skillsets_mcp.errors import ConfigError
 from skillsets_mcp.server import _as_text, build_server
 
 WRITE = Callable[..., Path]
@@ -95,6 +97,112 @@ def test_an_untitled_skillset_falls_back_to_its_name(make_skill: WRITE) -> None:
     assert "The plain skillset." in (server.instructions or "")
 
 
+def test_as_text() -> None:
+    assert _as_text("text") == "text"
+    assert _as_text(b"bytes") == "bytes"
+
+
+async def test_manage_tools_are_offered_only_with_a_manager(managed_server: tuple[FastMCP, manage.Manager, Path]) -> None:
+    server, _manager, _root = managed_server
+    async with Client(server) as client:
+        names = {tool.name for tool in await client.list_tools()}
+
+    assert names == {
+        "list_skills",
+        "read_skill",
+        "create_skillset",
+        "edit_skillset",
+        "delete_skillset",
+        "add_source",
+        "remove_source",
+        "add_include",
+        "remove_include",
+        "refresh_skills",
+    }
+    assert "manage the configuration it serves" in (server.instructions or "")
+
+
+async def test_a_manage_change_is_served_without_a_restart(managed_server: tuple[FastMCP, manage.Manager, Path]) -> None:
+    server, _manager, _root = managed_server
+    async with Client(server) as client:
+        assert [item["name"] for item in (await client.call_tool("list_skills")).data] == ["shared"]
+
+        result = await client.call_tool("add_source", {"name": "test", "source": "./extra-only"})
+        assert "the server now serves 2 skill(s)" in result.data
+
+        assert [item["name"] for item in (await client.call_tool("list_skills")).data] == ["shared", "extra-only"]
+        contents = await client.read_resource("skill://extra-only/SKILL.md")
+        assert contents[0].text.startswith("---")
+
+
+async def test_manage_refusals_are_tool_errors(managed_server: tuple[FastMCP, manage.Manager, Path]) -> None:
+    server, _manager, _root = managed_server
+    async with Client(server) as client:
+        with pytest.raises(ToolError, match="already has source"):
+            await client.call_tool("add_source", {"name": "test", "source": "./shared"})
+        with pytest.raises(ToolError, match="already exists"):
+            await client.call_tool("create_skillset", {"name": "test", "sources": ["./shared"]})
+
+
+async def test_refresh_reports_the_reloaded_count(managed_server: tuple[FastMCP, manage.Manager, Path]) -> None:
+    server, manager, _root = managed_server
+    manager.add_source("test", "./extra-only")
+    async with Client(server) as client:
+        result = await client.call_tool("refresh_skills")
+    assert result.data == "the server now serves 2 skill(s)"
+
+
+async def test_manage_without_a_reload_has_no_refresh_tool(tmp_path: Path, make_skill: WRITE, fake_home: Path) -> None:
+    root = make_skill("shared", description="Common rules.")
+    manager = manage.Manager(cwd=tmp_path, home=fake_home)
+    manager.create_skillset("test", sources=["./shared"])
+    skillset = Skillset(name="test", sources=())
+    server = build_server(skillset, discover_skills(root.parent), manager=manager)
+
+    async with Client(server) as client:
+        names = {tool.name for tool in await client.list_tools()}
+        result = await client.call_tool("create_skillset", {"name": "extra", "sources": ["./shared"]})
+
+    assert "refresh_skills" not in names
+    assert result.data.startswith("created skillset 'extra' in ")
+
+
+async def test_a_broken_reload_is_noted_not_fatal(tmp_path: Path, make_skill: WRITE, fake_home: Path) -> None:
+    root = make_skill("shared", description="Common rules.")
+    manager = manage.Manager(cwd=tmp_path, home=fake_home)
+    manager.create_skillset("test", sources=["./shared"])
+
+    def broken_reload() -> list[Skill]:
+        raise ConfigError("the reload is broken")
+
+    skillset = Skillset(name="test", sources=())
+    server = build_server(skillset, discover_skills(root.parent), manager=manager, reload=broken_reload)
+
+    async with Client(server) as client:
+        result = await client.call_tool("create_skillset", {"name": "extra", "sources": ["./shared"]})
+        with pytest.raises(ToolError, match="the reload is broken"):
+            await client.call_tool("refresh_skills")
+
+    assert "note: the catalogue does not resolve right now" in result.data
+
+
+async def test_every_manage_tool(managed_server: tuple[FastMCP, manage.Manager, Path]) -> None:
+    server, _manager, _root = managed_server
+    async with Client(server) as client:
+        created = await client.call_tool("create_skillset", {"name": "extra", "sources": ["gh:acme/lib/skills/x", "gh:acme/lib/skills/y"]})
+        assert created.data.startswith("created skillset 'extra' in ")
+        edited = await client.call_tool("edit_skillset", {"name": "extra", "title": "Extra", "description": ""})
+        assert edited.data.startswith("updated skillset 'extra' in ")
+        unsourced = await client.call_tool("remove_source", {"name": "extra", "source": "gh:acme/lib/skills/x"})
+        assert unsourced.data.startswith("updated skillset 'extra' in ")
+        included = await client.call_tool("add_include", {"name": "extra", "included": "test"})
+        assert included.data.startswith("updated skillset 'extra' in ")
+        unin = await client.call_tool("remove_include", {"name": "extra", "included": "test"})
+        assert unin.data.startswith("updated skillset 'extra' in ")
+        deleted = await client.call_tool("delete_skillset", {"name": "extra"})
+        assert deleted.data.startswith("deleted skillset 'extra' in ")
+
+
 @pytest.fixture
 def server(make_skill: WRITE) -> FastMCP:
     root = make_skill("shared", description="Common rules.", files={"references/procedures.md": "Procedure text.\n"})
@@ -103,6 +211,19 @@ def server(make_skill: WRITE) -> FastMCP:
     return build_server(skillset, discover_skills(root.parent))
 
 
-def test_as_text() -> None:
-    assert _as_text("text") == "text"
-    assert _as_text(b"bytes") == "bytes"
+@pytest.fixture
+def managed_server(tmp_path: Path, make_skill: WRITE, fake_home: Path) -> tuple[FastMCP, manage.Manager, Path]:
+    """A server whose catalogue re-resolves from disk, with its manage tools bound to tmp_path."""
+    root = make_skill("shared", description="Common rules.")
+    make_skill("extra-only", description="Extra rules.")
+    manager = manage.Manager(cwd=tmp_path, home=fake_home)
+    manager.create_skillset("test", sources=["./shared"], title="Test Writer", description="A test skillset.")
+    cache = tmp_path / "cache"
+    cache.mkdir(exist_ok=True)
+
+    def reload() -> list[Skill]:
+        loaded = load_config(declaration.scope_files(tmp_path, fake_home))
+        return list(resolve_skillset(loaded, cache, "test").skills)
+
+    skillset = Skillset(name="test", title="Test Writer", description="A test skillset.", sources=(), path=Path("conf.toml"))
+    return build_server(skillset, reload(), manager=manager, reload=reload), manager, root

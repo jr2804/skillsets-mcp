@@ -138,6 +138,7 @@ skillset 3gpp — 13 skills
 - [Where a repository declares its skillsets](#where-a-repository-declares-its-skillsets)
 - [Install from a repository](#install-from-a-repository)
 - [Host configuration](#host-configuration)
+- [Manage skillsets](#manage-skillsets)
 - [Commands](#commands)
 - [Development](#development)
 - [Project Structure](#project-structure)
@@ -610,6 +611,61 @@ splits the array into `"command": "uvx"` and `"args": […]`, as shown in
 sees the skills natively (Claude Code 2.1.332+ in beta); otherwise the two tools carry
 the same content, one file at a time.
 
+## Manage skillsets
+
+`create-skillset`, `edit-skillset`, `delete-skillset`, `add-source`, `remove-source`,
+`add-include` and `remove-include` maintain the configuration itself. The same seven
+operations are MCP tools on the server (`create_skillset`, `edit_skillset`,
+`delete_skillset`, `add_source`, `remove_source`, `add_include`, `remove_include`)
+and a Python API in `src/skillsets_mcp/manage.py` (`Manager`, bound to a working
+directory and home). A running server reloads in place after a tool write and
+refuses a write whose reload would break; the refusal names what no longer
+resolves.
+
+```bash
+skillsets-mcp create-skillset writing --source ./skills/writing --title Writing
+skillsets-mcp add-source writing gh:acme/skill-library/skills/shared
+skillsets-mcp add-include writing shared
+skillsets-mcp edit-skillset writing --description "Shared plus writing skills"
+skillsets-mcp remove-include writing extra
+skillsets-mcp delete-skillset minimal
+```
+
+Where a write lands is decided the same way everywhere:
+
+- `--scope project` (the default) or `--scope user` (alias `global`) selects the
+  project or the user layer.
+- `--file <path>` overrides the scope and names the exact file to write.
+- Without `--file`, a create goes to the closest file that already declares
+  skillsets — a project that declares none yet gets `skillsets.local.toml`, the
+  user layer gets `~/.config/skillsets/config.toml` — and an edit, delete or
+  content change goes to the file that defines the name (the closest definition
+  wins, so that is the effective one).
+
+Every write is validated by loading the merged configuration before it stands;
+an invalid result rolls the file back (a just-created file is removed again). The
+refusals are the loader's own — an unknown include, a cycle, a table with neither
+`sources` nor `include` — plus the write-specific ones: removing the last source
+and include of a skillset (delete the skillset instead), adding a source or
+include that is already there, and removing one that is not. Managing never
+fetches: `sync` still owns updating checkouts.
+
+For a repository that itself publishes skillsets, keep the personal layer out of
+the published declaration:
+
+- Put machine-local skillsets in a gitignored file under
+  `.config/skillsets/conf.d/` (for example `99-mine.toml`, with the gitignore
+  entry to match) instead of editing the committed `skillsets.toml`. The older
+  single-file spelling `.config/skillsets.toml` is still read; move its tables
+  into `.config/skillsets/config.toml` when you adopt the directory layout, so
+  the project has one canonical home.
+- To serve extra skills alongside the published ones, create your own skillset
+  that *includes* the published name and serve that.
+- Do not redefine the same name in a closer file to "add" sources to it: the
+  closest definition replaces the whole table, it does not merge — the published
+  sources are dropped unless you repeat them. A same-name override is a deliberate
+  machine-local replacement, not an addition.
+
 ## Commands
 
 | Command                      | Does                                                       |
@@ -620,6 +676,7 @@ the same content, one file at a time.
 | `validate`                  | Check the declaration alone — no cache, no network (`--skillset`) |
 | `sync`                       | Update the cached git sources and remote declarations, and write the lock file |
 | `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--json`, `--skillset`, `--namespace`, `--to`, `--pin`, `--ref`, `--force`) |
+| `create-skillset`, `edit-skillset`, `delete-skillset`, `add-source`, `remove-source`, `add-include`, `remove-include` | Maintain skillsets (`--scope`, `--file`, `--source`, `--include`, `--title`, `--description`); see [Manage skillsets](#manage-skillsets) |
 
 `check` is the gate to run before serving: it reports missing strict sources, skipped
 optional ones, invalid skills, duplicate names, skillsets that fail, shadowed
@@ -694,6 +751,7 @@ skillsets-mcp/
 │   ├── git.py                  # dulwich clone/fetch (no git executable)
 │   ├── sync.py                 # clone or update the cache checkouts
 │   ├── install.py              # repository probing and pinned configuration rendering
+│   ├── manage.py               # writing skillsets: scope/file targeting, validated writes
 │   ├── catalog.py              # discovery, shadowing, skill resolution
 │   ├── server.py               # FastMCP server, extension + tools
 │   ├── errors.py               # the error hierarchy the CLI reports

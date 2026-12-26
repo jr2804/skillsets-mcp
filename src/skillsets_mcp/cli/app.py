@@ -28,6 +28,13 @@ app.command(commands.check)
 app.command(commands.validate, alias="validate-skillsets")
 app.command(commands.sync)
 app.command(commands.install)
+app.command(commands.create_skillset)
+app.command(commands.edit_skillset)
+app.command(commands.delete_skillset)
+app.command(commands.add_source)
+app.command(commands.remove_source)
+app.command(commands.add_include)
+app.command(commands.remove_include)
 app.register_install_completion_command()
 
 

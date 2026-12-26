@@ -54,6 +54,7 @@ uv run skillsets-mcp install --list gh:jr2804/sdo-skills  # inspect a repository
 | `src/skillsets_mcp/sources.py` | Source syntax |
 | `src/skillsets_mcp/git.py` | dulwich wrappers — no git executable |
 | `src/skillsets_mcp/install.py` | Repository probing and configuration rendering |
+| `src/skillsets_mcp/manage.py` | Writing skillsets (create/edit/delete, sources, includes; scope/file targeting) |
 | `pyproject.toml` | Dependencies, pytest config, build backend |
 | `.copier-answers.yml` | Template answers (regenerated on `copier update`) |
 

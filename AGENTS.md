@@ -195,6 +195,12 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
     module that touches dulwich; `sync` and `install` must not shell out to `git`.
     HTTPS credentials come from `~/.git-credentials`; SSH URLs need the
     `dulwich[ssh]` extra, which this package does not install.
+17. **Configuration writes go through `manage.py`.**
+    `create_skillset`/`edit_skillset`/`delete_skillset`/`add_source`/`remove_source`/
+    `add_include`/`remove_include` — CLI verbs, MCP tools and the `Manager` API — are the
+    only write path. Every write is validated by loading the merged configuration and
+    rolled back on failure; `--scope`/`--file` decide the target file (`target_file`),
+    never the caller ad hoc.
 
 ## Child DOX Index
 

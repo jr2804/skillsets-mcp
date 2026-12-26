@@ -9,7 +9,7 @@ import shutil
 import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -890,15 +890,6 @@ def test_sync_remote_skillset_without_declaration(
         assert "has no skillsets configuration" in capsys.readouterr().err
 
 
-def config_text(skills_root: Path) -> str:
-    return f"""
-[skillsets.test]
-sources = ["{skills_root.as_posix()}"]
-title = "Test Writer"
-description = "A test skillset."
-"""
-
-
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
     run("--version")
     assert __version__ in capsys.readouterr().out
@@ -1213,12 +1204,6 @@ def test_install_releases_a_temporary_probe(monkeypatch: pytest.MonkeyPatch, tmp
     assert not checkout.exists()
 
 
-def run(*tokens: str) -> None:
-    with pytest.raises(SystemExit) as info:
-        app(list(tokens))
-    assert info.value.code in (0, None)
-
-
 def test_install_reports_a_probe_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(repo: str, ref: str | None = None) -> installer.Probe:
         raise ConfigError("boom")
@@ -1235,12 +1220,6 @@ def test_install_reports_a_write_failure(monkeypatch: pytest.MonkeyPatch, tmp_pa
 
     monkeypatch.setattr(commands.installer, "install", broken)
     run_fail("install", "acme/lib")
-
-
-def run_fail(*tokens: str) -> None:
-    with pytest.raises(SystemExit) as info:
-        app(list(tokens))
-    assert info.value.code == 1
 
 
 def fake_install_probe(tmp_path: Path, *, skills_root: Path | None = None, config: str | None = None) -> installer.Probe:
@@ -1290,14 +1269,150 @@ def two_refs(tmp_path: Path) -> tuple[Path, GitSource, GitSource]:
     return path, first, second
 
 
-def write(path: Path, text: str) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
-    return path
-
-
 def seed_checkout(cache: Path, base: Path, source: GitSource, make_skill: WRITE, name: str) -> None:
     """Make ``source`` look synced, holding one skill called ``name``."""
     target = source_dir(cache, source)
     (target / ".git").mkdir(parents=True)
     make_skill((target / "skills" / name).relative_to(base).as_posix())
+
+
+def test_manage_verbs_end_to_end(
+    tmp_path: Path, make_skill: WRITE, fake_home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_skill("one")
+    make_skill("two")
+    monkeypatch.chdir(tmp_path)
+
+    run("create-skillset", "base", "--source", "./one", "--title", "Base")
+    out = capsys.readouterr().out
+    assert "created skillset 'base' in" in out
+    assert "serve it with: skillsets-mcp serve --skillset base" in out
+
+    run("create-skillset", "demo", "--source", "./two", "--include", "base")
+    capsys.readouterr()
+    run("catalog", "--skillset", "demo")
+    assert "skillset demo — 2 skills" in capsys.readouterr().out
+
+    run("edit-skillset", "demo", "--description", "The demo skillset.")
+    assert "updated skillset 'demo' in" in capsys.readouterr().out
+
+    run("add-source", "demo", "gh:acme/lib/skills/x")
+    capsys.readouterr()
+    declared = tmp_path / "skillsets.local.toml"
+    assert "gh:acme/lib/skills/x" in declared.read_text(encoding="utf-8")
+
+    run("remove-source", "demo", "gh:acme/lib/skills/x")
+    capsys.readouterr()
+    run("remove-include", "demo", "base")
+    capsys.readouterr()
+    run("add-include", "demo", "base")
+    capsys.readouterr()
+    run_fail("delete-skillset", "base")
+    assert "rolled back" in capsys.readouterr().err
+
+    run("delete-skillset", "demo")
+    capsys.readouterr()
+    run("delete-skillset", "base")
+    capsys.readouterr()
+    assert not declared.exists()
+
+
+def test_manage_create_renders_source_options(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    run(
+        "create-skillset",
+        "demo",
+        "--source",
+        "gh:acme/lib/skills/x",
+        "--ref",
+        "v1",
+        "--optional",
+        "--select",
+        "x-*",
+        "--exclude",
+        "x-old",
+    )
+    capsys.readouterr()
+
+    text = (tmp_path / "skillsets.local.toml").read_text(encoding="utf-8")
+    assert 'ref = "v1"' in text
+    assert "optional = true" in text
+    assert '"x-*"' in text
+    assert '"x-old"' in text
+
+
+def test_manage_verbs_refuse(tmp_path: Path, make_skill: WRITE, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    make_skill("one")
+    monkeypatch.chdir(tmp_path)
+
+    run_fail("create-skillset", "demo")
+    assert "needs 'sources', 'include', or both" in capsys.readouterr().err
+
+    run("create-skillset", "demo", "--source", "./one")
+    capsys.readouterr()
+    run_fail("create-skillset", "demo", "--source", "./one")
+    assert "already exists" in capsys.readouterr().err
+    run_fail("remove-source", "demo", "./absent")
+    assert "has no source" in capsys.readouterr().err
+    run_fail("edit-skillset", "nope", "--title", "X")
+    assert "is not defined in the project scope" in capsys.readouterr().err
+    run_fail("delete-skillset", "nope")
+    assert "is not defined in the project scope" in capsys.readouterr().err
+    run_fail("add-source", "nope", "./one")
+    assert "is not defined in the project scope" in capsys.readouterr().err
+    run_fail("add-include", "demo", "nope")
+    assert "cannot include unknown skillset" in capsys.readouterr().err
+    run_fail("remove-include", "demo", "nope")
+    assert "does not include" in capsys.readouterr().err
+
+
+def run_fail(*tokens: str) -> None:
+    with pytest.raises(SystemExit) as info:
+        app(list(tokens))
+    assert info.value.code == 1
+
+
+def test_serve_hands_the_server_a_manager_and_a_reload(
+    tmp_path: Path, skills_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_build_server(*args: object, **kwargs: object) -> Recorder:
+        captured.update(kwargs)
+        return Recorder()
+
+    monkeypatch.setattr(commands, "build_server", fake_build_server)
+    path = write(tmp_path / "conf.toml", config_text(skills_root))
+    run("serve", "--config", str(path))
+    capsys.readouterr()
+
+    assert captured["manager"] is not None
+    reload = captured["reload"]
+    assert callable(reload)
+    assert sorted(skill.name for skill in cast(Callable[[], Iterable[Any]], reload)()) == [
+        "alpha-only",
+        "beta-only",
+        "shared",
+    ]
+
+
+def config_text(skills_root: Path) -> str:
+    return f"""
+[skillsets.test]
+sources = ["{skills_root.as_posix()}"]
+title = "Test Writer"
+description = "A test skillset."
+"""
+
+
+def run(*tokens: str) -> None:
+    with pytest.raises(SystemExit) as info:
+        app(list(tokens))
+    assert info.value.code in (0, None)
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path

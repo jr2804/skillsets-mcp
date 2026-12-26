@@ -26,6 +26,7 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | MCP surface            | `src/skillsets_mcp/server.py`                                   | `build_server`, `list_skills`, `read_skill`    |
 | Reference config       | `examples/{basic,composed}.toml`                                 | `[skillsets.*]`: `sources`, `include`, `title`, `description`; `[backends.*]` |
 | Repository install     | `src/skillsets_mcp/install.py`                                  | `probe`, `install`, `render`, `CONFIG_FILES`, `MARKER` |
+| Skillset management    | `src/skillsets_mcp/manage.py`                                   | `Manager`, `create_skillset`, `edit_skillset`, `delete_skillset`, `add_source`, `remove_source`, `add_include`, `remove_include`, `target_file` |
 | Test suite             | `tests/`                                                        | `test_*.py`, `conftest.py`                      |
 | Project metadata       | `pyproject.toml`                                                | `[project]`, `[tool.pytest.ini_options]`        |
 | Linter/formatter       | `ruff.toml`                                                     | Ruff rule selection, line length                |

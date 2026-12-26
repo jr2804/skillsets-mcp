@@ -73,7 +73,7 @@ sources = [
 ```
 
 Sources keep their order; skills are served in the order they are declared. A git
-source is not fetched on startup — see [step 6](#6-sync-once-serve-offline).
+source is not fetched on startup — see [step 6](#6-clone-on-first-use-sync-to-update).
 
 `release-notes` and `writing` are two skillsets now, so pass `--skillset writing` to
 serve the new one — after a `sync`, because it names a git source.
@@ -444,6 +444,37 @@ that repository.
 The `kind = "skillsets"` source reads the declaration published by
 `acme/skillsets` under its `skillsets/` directory; `select = ["team-*"]` keeps only
 matching skillset names, and `sync` materialises the declaration and its sources.
+
+### Maintain skillsets instead of editing TOML by hand
+
+The `create-skillset`, `edit-skillset`, `delete-skillset`, `add-source`,
+`remove-source`, `add-include` and `remove-include` commands maintain the
+configuration, and the served server exposes the same seven operations as MCP
+tools (`create_skillset` and friends) — handy when an agent should set a project
+up itself:
+
+```bash
+skillsets-mcp create-skillset scratch --source ./skills/changelog
+skillsets-mcp add-include scratch writing
+skillsets-mcp edit-skillset scratch --title Scratch
+skillsets-mcp remove-source scratch gh:acme/skill-library/editorial
+```
+
+Writes land in the project scope by default (`--scope user` targets
+`~/.config/skillsets`, `--file <path>` names the exact file), in the closest file
+that already declares skillsets — a project that declares none yet gets
+`skillsets.local.toml`. Each write is validated by loading the merged
+configuration and rolled back when the result would not load. A server that made
+the change through its tools reloads in place and reports how many skills it now
+serves.
+
+When the repository itself publishes skillsets, keep personal additions out of
+the committed declaration: put them in a gitignored `.config/skillsets/conf.d/`
+file (the older `.config/skillsets.toml` spelling still works, but
+`.config/skillsets/config.toml` is the canonical home for the directory layout)
+as their own skillset that *includes* the published name. Redefining the same
+name in a closer file does not add sources — the closest definition replaces
+the published table whole.
 
 ## Troubleshooting
 

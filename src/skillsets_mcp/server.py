@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
 
 from fastmcp import FastMCP, Skill
 from fastmcp.exceptions import ToolError
 from fastmcp.skills.provider import SkillCatalogProvider
 
+from skillsets_mcp import manage
 from skillsets_mcp.config import Skillset
+from skillsets_mcp.errors import SkillsetsError
 
 INSTRUCTIONS = """\
 {intro}
@@ -21,28 +25,70 @@ When your host does not surface the skills extension, call `list_skills()` for t
 before you write anything.
 """
 
+MANAGE_INSTRUCTIONS = """\
 
-def build_server(skillset: Skillset, skills: Sequence[Skill]) -> FastMCP:
-    """The server for one skillset; ``skills`` must be non-empty."""
+This server can also manage the configuration it serves: `create_skillset`, `edit_skillset` and \
+`delete_skillset` maintain whole skillsets, and `add_source`, `remove_source`, `add_include` and \
+`remove_include` change one skillset's contents. They write to the project scope by default \
+(`scope="user"` — also spelled `global` — writes `~/.config/skillsets/`); pass `file` to name the exact \
+.toml file. A change takes effect immediately; `refresh_skills` re-reads the files after an external edit.
+"""
+
+
+class _LiveSkills(SkillCatalogProvider):
+    """A catalogue reloaded from ``load`` on every request.
+
+    ``build_server`` uses it when a reload callable is given — ``serve`` passes
+    one that re-resolves the configuration — so a skillset managed over MCP (or
+    edited on disk) changes what this server offers without a restart.
+    """
+
+    def __init__(self, load: Callable[[], Sequence[Skill]]) -> None:
+        super().__init__()
+        self._load = load
+
+    async def load_skills(self) -> list[Skill]:
+        return list(self._load())
+
+
+def build_server(
+    skillset: Skillset,
+    skills: Sequence[Skill],
+    *,
+    manager: manage.Manager | None = None,
+    reload: Callable[[], Sequence[Skill]] | None = None,
+) -> FastMCP:
+    """The server for one skillset; ``skills`` must be non-empty.
+
+    With ``manager``, the manage tools are offered alongside the skill tools —
+    the same operations, scopes and file rules as the library API and the CLI,
+    bound to the directory and home this server was launched from. With
+    ``reload``, the catalogue is re-resolved per request instead of frozen.
+    """
     intro = f"The {skillset.title or skillset.name} skillset."
     if skillset.description:
         intro = f"{intro} {skillset.description}"
-    mcp = FastMCP(
-        name=f"skillsets ({skillset.name})",
-        instructions=INSTRUCTIONS.format(intro=intro, count=len(skills)),
-    )
-    mcp.add_provider(SkillCatalogProvider(list(skills)))
-    by_name = {skill.name: skill for skill in skills}
+    instructions = INSTRUCTIONS.format(intro=intro, count=len(skills))
+    if manager is not None:
+        instructions += MANAGE_INSTRUCTIONS
+    mcp = FastMCP(name=f"skillsets ({skillset.name})", instructions=instructions)
+    if reload is not None:
+        mcp.add_provider(_LiveSkills(reload))
+    else:
+        mcp.add_provider(SkillCatalogProvider(list(skills)))
+
+    def current() -> list[Skill]:
+        return list(reload()) if reload is not None else list(skills)
 
     @mcp.tool
     def list_skills() -> list[dict[str, str]]:
         """List the offered skills and the description that says when to use each one."""
-        return [{"name": skill.name, "description": skill.description} for skill in skills]
+        return [{"name": skill.name, "description": skill.description} for skill in current()]
 
     @mcp.tool
     def read_skill(name: str, path: str = "SKILL.md") -> str:
         """Read one skill: its SKILL.md by default, or a reference file such as ``references/procedures.md``."""
-        skill = by_name.get(name)
+        skill = {item.name: item for item in current()}.get(name)
         if skill is None:
             raise ToolError(f"unknown skill {name!r} — call list_skills for the catalogue")
         if path not in skill.files:
@@ -50,7 +96,115 @@ def build_server(skillset: Skillset, skills: Sequence[Skill]) -> FastMCP:
             raise ToolError(f"{name} has no file {path!r} — available: {available}")
         return _as_text(skill.files[path])
 
+    if manager is not None:
+        _manage_tools(mcp, manager, reload)
+
     return mcp
+
+
+def _manage_tools(mcp: FastMCP, manager: manage.Manager, reload: Callable[[], Sequence[Skill]] | None) -> None:
+    """The same manage operations the CLI offers, as MCP tools.
+
+    ``scope`` is ``project`` (default) or ``user``/``global``; ``file`` names
+    the exact .toml file and overrides the scope. A refusal is a tool error,
+    and a write that would leave the configuration unloadable is rolled back
+    by the library before the error is raised.
+    """
+
+    def run(verb: str, name: str, write: Callable[[], Any]) -> str:
+        try:
+            path = write()
+        except SkillsetsError as exc:
+            raise ToolError(str(exc)) from exc
+        message = f"{verb} skillset {name!r} in {path}"
+        if reload is not None:
+            try:
+                message += f" — the server now serves {len(reload())} skill(s)"
+            except SkillsetsError as exc:
+                message += f"; note: the catalogue does not resolve right now ({exc}) — run sync, then refresh_skills"
+        return message
+
+    @mcp.tool
+    def create_skillset(
+        name: str,
+        *,
+        sources: list[str | dict[str, Any]] | None = None,
+        include: list[str] | None = None,
+        title: str = "",
+        description: str = "",
+        scope: str = "project",
+        file: str | None = None,
+    ) -> str:
+        """Create a skillset in the project (default) or user/global scope, in ``file`` or the closest applicable file."""
+        return run(
+            "created",
+            name,
+            lambda: manager.create_skillset(
+                name,
+                sources=sources or [],
+                include=include or [],
+                title=title,
+                description=description,
+                scope=scope,
+                file=Path(file) if file else None,
+            ),
+        )
+
+    @mcp.tool
+    def edit_skillset(
+        name: str,
+        title: str | None = None,
+        description: str | None = None,
+        scope: str = "project",
+        file: str | None = None,
+    ) -> str:
+        """Set a skillset's title/description (an empty string removes the key) in the file that defines it."""
+        return run(
+            "updated",
+            name,
+            lambda: manager.edit_skillset(
+                name,
+                title=title,
+                description=description,
+                scope=scope,
+                file=Path(file) if file else None,
+            ),
+        )
+
+    @mcp.tool
+    def delete_skillset(name: str, scope: str = "project", file: str | None = None) -> str:
+        """Delete a skillset's table from the file that defines it; the file goes too when it empties."""
+        return run("deleted", name, lambda: manager.delete_skillset(name, scope=scope, file=Path(file) if file else None))
+
+    @mcp.tool
+    def add_source(name: str, source: str | dict[str, Any], scope: str = "project", file: str | None = None) -> str:
+        """Add a source — one skill, a directory, or a remote declaration — to a skillset."""
+        return run("updated", name, lambda: manager.add_source(name, source, scope=scope, file=Path(file) if file else None))
+
+    @mcp.tool
+    def remove_source(name: str, source: str | dict[str, Any], scope: str = "project", file: str | None = None) -> str:
+        """Remove a source from a skillset, matched by locator, ref and options."""
+        return run("updated", name, lambda: manager.remove_source(name, source, scope=scope, file=Path(file) if file else None))
+
+    @mcp.tool
+    def add_include(name: str, included: str, scope: str = "project", file: str | None = None) -> str:
+        """Include another skillset in this one — the same effect as ``include = [...]``."""
+        return run("updated", name, lambda: manager.add_include(name, included, scope=scope, file=Path(file) if file else None))
+
+    @mcp.tool
+    def remove_include(name: str, included: str, scope: str = "project", file: str | None = None) -> str:
+        """Stop including a skillset in this one."""
+        return run("updated", name, lambda: manager.remove_include(name, included, scope=scope, file=Path(file) if file else None))
+
+    if reload is not None:
+
+        @mcp.tool
+        def refresh_skills() -> str:
+            """Re-resolve the served skillset from disk and report how many skills it now has."""
+            try:
+                return f"the server now serves {len(reload())} skill(s)"
+            except SkillsetsError as exc:
+                raise ToolError(str(exc)) from exc
 
 
 def _as_text(value: str | bytes) -> str:

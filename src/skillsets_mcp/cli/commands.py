@@ -8,7 +8,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from skillsets_mcp import declaration
+from skillsets_mcp import declaration, manage
 from skillsets_mcp import install as installer
 from skillsets_mcp import validate as validator
 from skillsets_mcp.cache import resolve_cache, source_dir
@@ -130,6 +130,166 @@ def validate(
         for finding in report.findings:
             print(f"error: {finding.message}", file=sys.stderr)
         raise SystemExit(1)
+
+
+def create_skillset(
+    skillset: str,
+    *,
+    source: args.ManageSourceOption = None,
+    include: args.ManageIncludeOption = None,
+    title: args.TitleOption = "",
+    description: args.DescriptionOption = "",
+    scope: args.ScopeOption = "project",
+    file: args.FileOption = None,
+    ref: args.SourceRefOption = None,
+    optional: args.SourceOptionalOption = False,
+    kind: args.SourceKindOption = "skills",
+    select: args.SelectOption = None,
+    exclude: args.ExcludeOption = None,
+) -> None:
+    """Create a skillset in the project (default) or user/global scope.
+
+    Without --file the table goes to the closest applicable file: the closest
+    project file that already declares skillsets, a project's
+    ``skillsets.local.toml`` when it declares none yet, or the user layer's
+    ``config.toml`` for --scope user. --source/--ref/--optional/--kind/
+    --select/--exclude describe every --source given.
+    """
+    sources = [
+        manage.source_spec(
+            entry,
+            ref=ref,
+            optional=optional,
+            kind=kind,
+            select=select or (),
+            exclude=exclude or (),
+        )
+        for entry in source or ()
+    ]
+    try:
+        path = manage.Manager().create_skillset(
+            skillset,
+            sources=sources,
+            include=include or (),
+            title=title or "",
+            description=description or "",
+            scope=scope,
+            file=file,
+        )
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    print(f"created skillset {skillset!r} in {path}")
+    print(f"serve it with: skillsets-mcp serve --skillset {skillset}")
+
+
+def edit_skillset(
+    skillset: str,
+    *,
+    title: args.TitleOption = None,
+    description: args.DescriptionOption = None,
+    scope: args.ScopeOption = "project",
+    file: args.FileOption = None,
+) -> None:
+    """Set a skillset's title and/or description; an empty string removes the key."""
+    try:
+        path = manage.Manager().edit_skillset(skillset, title=title, description=description, scope=scope, file=file)
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    print(f"updated skillset {skillset!r} in {path}")
+
+
+def delete_skillset(
+    skillset: str,
+    *,
+    scope: args.ScopeOption = "project",
+    file: args.FileOption = None,
+) -> None:
+    """Delete a skillset's table from the file that defines it."""
+    try:
+        path = manage.Manager().delete_skillset(skillset, scope=scope, file=file)
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    print(f"deleted skillset {skillset!r} from {path}")
+
+
+def add_source(
+    skillset: str,
+    source: str,
+    *,
+    scope: args.ScopeOption = "project",
+    file: args.FileOption = None,
+    ref: args.SourceRefOption = None,
+    optional: args.SourceOptionalOption = False,
+    kind: args.SourceKindOption = "skills",
+    select: args.SelectOption = None,
+    exclude: args.ExcludeOption = None,
+) -> None:
+    """Add one source — a single skill, a directory, or a remote declaration — to a skillset."""
+    try:
+        path = manage.Manager().add_source(
+            skillset,
+            manage.source_spec(source, ref=ref, optional=optional, kind=kind, select=select or (), exclude=exclude or ()),
+            scope=scope,
+            file=file,
+        )
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    print(f"updated skillset {skillset!r} in {path}")
+
+
+def remove_source(
+    skillset: str,
+    source: str,
+    *,
+    scope: args.ScopeOption = "project",
+    file: args.FileOption = None,
+    ref: args.SourceRefOption = None,
+    optional: args.SourceOptionalOption = False,
+    kind: args.SourceKindOption = "skills",
+    select: args.SelectOption = None,
+    exclude: args.ExcludeOption = None,
+) -> None:
+    """Remove a source from a skillset, matched by locator, ref and options."""
+    try:
+        path = manage.Manager().remove_source(
+            skillset,
+            manage.source_spec(source, ref=ref, optional=optional, kind=kind, select=select or (), exclude=exclude or ()),
+            scope=scope,
+            file=file,
+        )
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    print(f"updated skillset {skillset!r} in {path}")
+
+
+def add_include(
+    skillset: str,
+    included: str,
+    *,
+    scope: args.ScopeOption = "project",
+    file: args.FileOption = None,
+) -> None:
+    """Include another skillset in this one."""
+    try:
+        path = manage.Manager().add_include(skillset, included, scope=scope, file=file)
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    print(f"updated skillset {skillset!r} in {path}")
+
+
+def remove_include(
+    skillset: str,
+    included: str,
+    *,
+    scope: args.ScopeOption = "project",
+    file: args.FileOption = None,
+) -> None:
+    """Stop including a skillset in this one."""
+    try:
+        path = manage.Manager().remove_include(skillset, included, scope=scope, file=file)
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    print(f"updated skillset {skillset!r} in {path}")
 
 
 def _check_skillset(
@@ -386,7 +546,13 @@ def serve(
         raise _fail(exc) from exc
     _warn_shadowed(loaded)
     _report_skipped(resolution.sources)
-    mcp = build_server(resolution.skillset, resolution.skills)
+    served = resolution.skillset.name
+    mcp = build_server(
+        resolution.skillset,
+        resolution.skills,
+        manager=manage.Manager(),
+        reload=lambda: list(resolve_skillset(_bootstrap(config, cache_root, served), cache_root, served).skills),
+    )
     print(f"serving {len(resolution.skills)} skills for skillset {resolution.skillset.name} over {transport}", file=sys.stderr)
     if transport == "stdio":
         mcp.run(transport="stdio")

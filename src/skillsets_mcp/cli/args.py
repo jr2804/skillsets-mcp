@@ -49,6 +49,45 @@ NamespaceOption = Annotated[
     ),
 ]
 ForceOption = Annotated[bool, Parameter(name="--force", help="Overwrite a file that install did not write.")]
+ScopeOption = Annotated[
+    str,
+    Parameter(
+        name="--scope",
+        help="Where a managed skillset lives: project (default) or user/global (~/.config/skillsets).",
+        choices=["project", "user", "global"],
+    ),
+]
+FileOption = Annotated[
+    Path | None,
+    Parameter(
+        name="--file",
+        help="The exact .toml file to write; overrides --scope. Defaults to the closest applicable file.",
+    ),
+]
+TitleOption = Annotated[str | None, Parameter(name="--title", help="Skillset title; an empty string removes it (edit).")]
+DescriptionOption = Annotated[
+    str | None,
+    Parameter(name="--description", help="Skillset description; an empty string removes it (edit)."),
+]
+ManageSourceOption = Annotated[
+    list[str] | None,
+    Parameter(name="--source", help="A source to declare; repeatable."),
+]
+ManageIncludeOption = Annotated[
+    list[str] | None,
+    Parameter(name="--include", help="A skillset to include; repeatable."),
+]
+SourceRefOption = Annotated[str | None, Parameter(name="--ref", help="Pin this git source to a ref.")]
+SourceOptionalOption = Annotated[bool, Parameter(name="--optional", help="Skip this source with a warning when it cannot be resolved.")]
+SourceKindOption = Annotated[
+    str,
+    Parameter(name="--kind", help="Source kind: skills (default) or skillsets (a remote declaration).", choices=["skills", "skillsets"]),
+]
+SelectOption = Annotated[list[str] | None, Parameter(name="--select", help="Only skills whose name matches this glob or re: pattern; repeatable.")]
+ExcludeOption = Annotated[
+    list[str] | None,
+    Parameter(name="--exclude", help="Drop skills whose name matches this glob or re: pattern; repeatable."),
+]
 Transport = Annotated[str, Parameter(help="Transport to serve on: stdio or http.")]
 Host = Annotated[str, Parameter(help="Host to bind for the http transport.")]
 Port = Annotated[int, Parameter(help="Port to bind for the http transport.")]
