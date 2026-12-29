@@ -243,6 +243,10 @@ def create_skillset(
     kind: args.SourceKindOption = "skills",
     select: args.SelectOption = None,
     exclude: args.ExcludeOption = None,
+    omit: args.OmitOption = None,
+    frontmatter: args.FrontmatterOption = None,
+    frontmatter_remove: args.FrontmatterRemoveOption = None,
+    patches: args.PatchOption = None,
     dry_run: args.DryRunOption = False,
 ) -> None:
     """Create a skillset in the project (default) or user/global scope.
@@ -250,21 +254,25 @@ def create_skillset(
     Without --file the table goes to the closest applicable file: the closest
     project file that already declares skillsets, a project's
     ``skillsets.local.toml`` when it declares none yet, or the user layer's
-    ``config.toml`` for --scope user. --source/--ref/--optional/--kind/
-    --select/--exclude describe every --source given.
+    ``config.toml`` for --scope user. The source options describe every
+    --source given.
     """
-    sources = [
-        manage.source_spec(
-            entry,
-            ref=ref,
-            optional=optional,
-            kind=kind,
-            select=select or (),
-            exclude=exclude or (),
-        )
-        for entry in source or ()
-    ]
     try:
+        sources = [
+            _managed_source(
+                entry,
+                ref=ref,
+                optional=optional,
+                kind=kind,
+                select=select,
+                exclude=exclude,
+                omit=omit,
+                frontmatter=frontmatter,
+                frontmatter_remove=frontmatter_remove,
+                patches=patches,
+            )
+            for entry in source or ()
+        ]
         change = manage.Manager().create_skillset(
             skillset,
             sources=sources,
@@ -340,13 +348,28 @@ def add_source(
     kind: args.SourceKindOption = "skills",
     select: args.SelectOption = None,
     exclude: args.ExcludeOption = None,
+    omit: args.OmitOption = None,
+    frontmatter: args.FrontmatterOption = None,
+    frontmatter_remove: args.FrontmatterRemoveOption = None,
+    patches: args.PatchOption = None,
     dry_run: args.DryRunOption = False,
 ) -> None:
     """Add one source — a single skill, a directory, or a remote declaration — to a skillset."""
     try:
         change = manage.Manager().add_source(
             skillset,
-            manage.source_spec(source, ref=ref, optional=optional, kind=kind, select=select or (), exclude=exclude or ()),
+            _managed_source(
+                source,
+                ref=ref,
+                optional=optional,
+                kind=kind,
+                select=select,
+                exclude=exclude,
+                omit=omit,
+                frontmatter=frontmatter,
+                frontmatter_remove=frontmatter_remove,
+                patches=patches,
+            ),
             scope=scope,
             file=file,
             dry_run=dry_run,
@@ -372,13 +395,28 @@ def remove_source(
     kind: args.SourceKindOption = "skills",
     select: args.SelectOption = None,
     exclude: args.ExcludeOption = None,
+    omit: args.OmitOption = None,
+    frontmatter: args.FrontmatterOption = None,
+    frontmatter_remove: args.FrontmatterRemoveOption = None,
+    patches: args.PatchOption = None,
     dry_run: args.DryRunOption = False,
 ) -> None:
     """Remove a source from a skillset, matched by locator, ref and options."""
     try:
         change = manage.Manager().remove_source(
             skillset,
-            manage.source_spec(source, ref=ref, optional=optional, kind=kind, select=select or (), exclude=exclude or ()),
+            _managed_source(
+                source,
+                ref=ref,
+                optional=optional,
+                kind=kind,
+                select=select,
+                exclude=exclude,
+                omit=omit,
+                frontmatter=frontmatter,
+                frontmatter_remove=frontmatter_remove,
+                patches=patches,
+            ),
             scope=scope,
             file=file,
             dry_run=dry_run,
@@ -390,6 +428,33 @@ def remove_source(
         done=f"updated skillset {skillset!r} in {change.path}",
         would=f"would update skillset {skillset!r} in {change.path}",
         dry_run=dry_run,
+    )
+
+
+def _managed_source(
+    source: str,
+    *,
+    ref: str | None = None,
+    optional: bool = False,
+    kind: str = "skills",
+    select: Sequence[str] | None = None,
+    exclude: Sequence[str] | None = None,
+    omit: Sequence[str] | None = None,
+    frontmatter: Sequence[str] | None = None,
+    frontmatter_remove: Sequence[str] | None = None,
+    patches: Sequence[str] | None = None,
+) -> manage.SourceSpec:
+    return manage.source_spec(
+        source,
+        ref=ref,
+        optional=optional,
+        kind=kind,
+        select=select or (),
+        exclude=exclude or (),
+        omit=omit or (),
+        frontmatter=manage.frontmatter_values(frontmatter or ()),
+        frontmatter_remove=frontmatter_remove or (),
+        patches=patches or (),
     )
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +14,15 @@ from skillsets_mcp import declaration
 from skillsets_mcp.cache import LockState, source_dir
 from skillsets_mcp.config import Config, Skillset, load_config
 from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError
-from skillsets_mcp.sources import GitSource, LocalSource, SkillSource, conventional_root, is_selected
+from skillsets_mcp.shaping import shape_skills
+from skillsets_mcp.sources import (
+    GitSource,
+    LocalSource,
+    SkillSource,
+    conventional_root,
+    has_shaping,
+    is_selected,
+)
 
 SKILL_FILE = "SKILL.md"
 MAX_DEPTH = 3
@@ -135,7 +144,10 @@ def _resolve_sources(
             if root is None:
                 reports.append(SourceReport(skillset=skillset.name, source=source, root=None, skipped=reason))
                 continue
-            found = filter_skills(discover_skills(root), source)
+            found = filter_skills(
+                discover_skills(root, source=source, cache_root=cache_root, base=skillset.base),
+                source,
+            )
         except CatalogError as exc:
             if not source.optional:
                 raise
@@ -275,10 +287,28 @@ def _declaration_files(source: SkillSource, checkout: Path) -> tuple[Path, ...]:
     )
 
 
-def discover_skills(root: Path) -> list[Skill]:
+def discover_skills(
+    root: Path,
+    *,
+    source: SkillSource | None = None,
+    cache_root: Path | None = None,
+    base: Path | None = None,
+) -> list[Skill]:
     """The skills of one source: the root itself, or a container scanned up to three levels."""
+    directories = _skill_directories(root)
+    if source is None or not has_shaping(source):
+        return [_load(path) for path in directories]
+    if cache_root is None:
+        with tempfile.TemporaryDirectory(prefix="skillsets-derived-") as temporary:
+            shaped = shape_skills(source, root, directories, cache_root=Path(temporary), base=base)
+            return [_load_shaped(path, source) for path in shaped]
+    shaped = shape_skills(source, root, directories, cache_root=cache_root, base=base)
+    return [_load_shaped(path, source) for path in shaped]
+
+
+def _skill_directories(root: Path) -> list[Path]:
     if (root / SKILL_FILE).is_file():
-        return [_load(root)]
+        return [root]
     found: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
         depth = len(Path(dirpath).relative_to(root).parts)
@@ -289,7 +319,7 @@ def discover_skills(root: Path) -> list[Skill]:
             found.append(Path(dirpath))
             dirnames.clear()
     found.sort(key=lambda path: (len(path.relative_to(root).parts), str(path.relative_to(root)).lower()))
-    return [_load(path) for path in found]
+    return found
 
 
 def _unavailable(source: SkillSource, reason: str) -> tuple[None, str]:
@@ -303,3 +333,10 @@ def _load(path: Path) -> Skill:
         return Skill.from_directory(path)
     except Exception as exc:
         raise CatalogError(f"{path}: {exc}") from exc
+
+
+def _load_shaped(path: Path, source: SkillSource) -> Skill:
+    try:
+        return Skill.from_directory(path)
+    except Exception as exc:
+        raise CatalogError(f"source {source.locator!r}: skill {path.name!r}: {exc}") from exc

@@ -20,6 +20,7 @@ checked — the declaration is still checked around it.
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -109,29 +110,45 @@ def repository_root(path: Path) -> Path:
 
 def _check_source(skillset: Skillset, source: SkillSource, *, root: Path, home: Path) -> _Checked:
     """Check one source of one skillset, without fetching anything."""
-    if isinstance(source, GitSource):
-        return _Checked(
-            report=SourceReport(skillset=skillset.name, source=source, root=None, skipped=_NEEDS_CACHE),
-        )
-    if source.kind == "skillsets":
-        return _Checked(
-            report=SourceReport(skillset=skillset.name, source=source, root=None, skipped="not checked by validate"),
-        )
-    path = _resolve(source, skillset, root)
     anchor = _anchor(skillset.path, root, home)
+    escaped = _escaped_patch(skillset, source, anchor, root)
+    if escaped is not None:
+        message = f"source {source.locator!r}: patch {escaped!r} is outside {anchor} — only paths inside it may be used"
+        return _skipped(skillset, source, f"outside {anchor}", message)
+    if isinstance(source, GitSource):
+        return _skipped(skillset, source, _NEEDS_CACHE)
+    if source.kind == "skillsets":
+        return _skipped(skillset, source, "not checked by validate")
+    return _check_local_source(skillset, source, root=root, anchor=anchor)
+
+
+def _escaped_patch(skillset: Skillset, source: SkillSource, anchor: Path, root: Path) -> str | None:
+    """The first patch outside ``anchor``, or ``None`` when every patch is inside it."""
+    for patch in source.patches:
+        patch_path = Path(patch).expanduser()
+        if not patch_path.is_absolute():
+            patch_path = (skillset.base or root) / patch_path
+        if not patch_path.resolve().is_relative_to(anchor):
+            return patch
+    return None
+
+
+def _check_local_source(skillset: Skillset, source: LocalSource, *, root: Path, anchor: Path) -> _Checked:
+    path = _resolve(source, skillset, root)
     if not path.is_relative_to(anchor):
-        return _Checked(
-            report=SourceReport(skillset=skillset.name, source=source, root=None, skipped=f"outside {anchor}"),
-            finding=f"source {source.locator!r} is outside {anchor} — only paths inside it may be used",
-        )
+        message = f"source {source.locator!r} is outside {anchor} — only paths inside it may be used"
+        return _skipped(skillset, source, f"outside {anchor}", message)
     if not path.is_dir():
         missing = f"does not exist: {path}"
-        return _Checked(
-            report=SourceReport(skillset=skillset.name, source=source, root=None, skipped=missing),
-            finding=None if source.optional else f"source {source.locator!r} {missing}",
-        )
+        return _skipped(skillset, source, missing, None if source.optional else f"source {source.locator!r} {missing}")
     try:
-        skills = tuple(filter_skills(discover_skills(path), source))
+        with tempfile.TemporaryDirectory(prefix="skillsets-validate-") as temporary:
+            skills = tuple(
+                filter_skills(
+                    discover_skills(path, source=source, cache_root=Path(temporary), base=skillset.base),
+                    source,
+                )
+            )
     except CatalogError as exc:
         message = str(exc)
         finding = None if source.optional else (message if message.startswith("source ") else f"source {source.locator!r}: {message}")
@@ -140,6 +157,13 @@ def _check_source(skillset: Skillset, source: SkillSource, *, root: Path, home: 
             finding=finding,
         )
     return _Checked(report=SourceReport(skillset=skillset.name, source=source, root=path, skills=skills))
+
+
+def _skipped(skillset: Skillset, source: SkillSource, skipped: str, finding: str | None = None) -> _Checked:
+    return _Checked(
+        report=SourceReport(skillset=skillset.name, source=source, root=None, skipped=skipped),
+        finding=finding,
+    )
 
 
 def _closures(

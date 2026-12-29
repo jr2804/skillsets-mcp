@@ -20,6 +20,7 @@ that knows them.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -35,7 +36,7 @@ from skillsets_mcp import declaration, git
 from skillsets_mcp.catalog import expand_skillsets, resolve_skillset
 from skillsets_mcp.config import Config, Skillset, load_config
 from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError
-from skillsets_mcp.sources import Backend, GitSource, LocalSource, SkillSource, conventional_root, parse_source
+from skillsets_mcp.sources import Backend, GitSource, LocalSource, SkillSource, conventional_root, has_shaping, parse_source
 
 MARKER = "# Installed by skillsets-mcp"
 #: The repository label in a marker line, e.g. `acme/lib` from "from acme/lib@abc123.".
@@ -48,6 +49,9 @@ _NAMESPACE = re.compile(r"^[A-Za-z0-9._-]+$")
 _LOCAL_URL = re.compile(r"^file://", re.IGNORECASE)
 #: A quoted string in a rendered file; source locators are the ones carrying `@` or `/`.
 _QUOTED = re.compile(r'"([^"\n]*)"')
+
+
+_BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 #: A rendered table: its name plus the lines that declare it.
 Block = tuple[str, list[str]]
 
@@ -510,6 +514,8 @@ def _render_skillset(item: Skillset, *, prefix: str, found: Probe, pin: str | No
 
 
 def _render_source(source: SkillSource, *, found: Probe, pin: str | None, base: Path | None = None) -> str:
+    if source.patches:
+        raise ConfigError(f"source {source.locator!r} uses --patch, which install cannot carry — declare the source in a local configuration instead")
     if isinstance(source, GitSource):
         if _LOCAL_URL.match(source.url):
             raise ConfigError(f"source {source.locator!r} is a local path, not a repository — an installable configuration may only use paths inside it")
@@ -539,14 +545,14 @@ def _foreign_git(source: GitSource) -> str:
         return _source_entry(source, location, ref=None)
     if source.ref is not None:
         return _source_entry(source, source.url, ref=source.ref)
-    if source.optional or source.kind != "skills" or source.select or source.exclude:
+    if source.optional or source.kind != "skills" or source.select or source.exclude or has_shaping(source):
         return _source_entry(source, source.url, ref=None)
     return json.dumps(source.locator)
 
 
 def _source_entry(source: SkillSource, location: str, *, ref: str | None) -> str:
     """A string locator when it carries no options, otherwise an inline table."""
-    extras = source.optional or source.kind != "skills" or bool(source.select) or bool(source.exclude)
+    extras = source.optional or source.kind != "skills" or bool(source.select) or bool(source.exclude) or has_shaping(source)
     if not extras and ref is None:
         return json.dumps(location)
     table: dict[str, object] = {"path": location}
@@ -560,7 +566,43 @@ def _source_entry(source: SkillSource, location: str, *, ref: str | None) -> str
         table["select"] = _patterns(source.select)
     if source.exclude:
         table["exclude"] = _patterns(source.exclude)
-    return "{ " + ", ".join(f"{key} = {json.dumps(value)}" for key, value in table.items()) + " }"
+    if source.omit:
+        table["omit"] = _patterns(source.omit)
+    if source.frontmatter:
+        table["frontmatter"] = source.frontmatter
+    if source.frontmatter_remove:
+        table["frontmatter_remove"] = _patterns(source.frontmatter_remove)
+    return "{ " + ", ".join(f"{key} = {_toml_value(value)}" for key, value in table.items()) + " }"
+
+
+def _toml_value(value: object) -> str:
+    """A value rendered as TOML, inline tables included."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return _toml_float(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    if isinstance(value, Mapping):
+        entries = ", ".join(f"{_toml_key(str(key))} = {_toml_value(item)}" for key, item in value.items())
+        return "{ " + entries + " }"
+    raise ConfigError(f"cannot render {value!r} in TOML")
+
+
+def _toml_key(key: str) -> str:
+    return key if _BARE_KEY.match(key) else json.dumps(key)
+
+
+def _toml_float(value: float) -> str:
+    if math.isnan(value):
+        return "nan"
+    if math.isinf(value):
+        return "inf" if value > 0 else "-inf"
+    return repr(value)
 
 
 def _patterns(values: tuple[str, ...]) -> str | list[str]:

@@ -47,7 +47,19 @@ SCOPES = ("project", "user")
 
 _HEADER = re.compile(r'^\s*\[skillsets\.(?:"((?:\\.|[^"])*)"|([A-Za-z0-9_-]+))\]\s*(?:#.*)?$')
 _TABLE_KEYS = ("title", "description", "sources", "include")
-_SOURCE_KEYS = ("path", "ref", "optional", "kind", "select", "exclude")
+_SOURCE_KEYS = (
+    "path",
+    "ref",
+    "optional",
+    "kind",
+    "select",
+    "exclude",
+    "omit",
+    "frontmatter",
+    "frontmatter_remove",
+    "patches",
+)
+_BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 
 #: One ``sources`` entry as a caller writes it: a locator string, or a table.
 SourceSpec = str | Mapping[str, Any]
@@ -168,9 +180,23 @@ def source_spec(
     kind: str = "skills",
     select: Sequence[str] = (),
     exclude: Sequence[str] = (),
+    omit: Sequence[str] = (),
+    frontmatter: Mapping[str, Any] | None = None,
+    frontmatter_remove: Sequence[str] = (),
+    patches: Sequence[str] = (),
 ) -> SourceSpec:
     """One source entry from its parts: the string form, or a table when options are set."""
-    if ref is None and not optional and kind == "skills" and not select and not exclude:
+    if (
+        ref is None
+        and not optional
+        and kind == "skills"
+        and not select
+        and not exclude
+        and not omit
+        and not frontmatter
+        and not frontmatter_remove
+        and not patches
+    ):
         return source
     spec: dict[str, Any] = {"path": source}
     if ref is not None:
@@ -179,11 +205,34 @@ def source_spec(
         spec["optional"] = True
     if kind != "skills":
         spec["kind"] = kind
-    if select:
-        spec["select"] = list(select)
-    if exclude:
-        spec["exclude"] = list(exclude)
+    for key, value in (
+        ("select", select),
+        ("exclude", exclude),
+        ("omit", omit),
+        ("frontmatter_remove", frontmatter_remove),
+        ("patches", patches),
+    ):
+        if value:
+            spec[key] = list(value)
+    if frontmatter:
+        spec["frontmatter"] = dict(frontmatter)
     return spec
+
+
+def frontmatter_values(entries: Sequence[str]) -> dict[str, Any]:
+    """Parse ``KEY=VALUE`` frontmatter overrides; values use TOML when they parse, else strings."""
+    values: dict[str, Any] = {}
+    for entry in entries:
+        key, separator, raw = entry.partition("=")
+        key = key.strip()
+        if not separator or not key:
+            raise ConfigError(f"--frontmatter expects KEY=VALUE, got {entry!r}")
+        try:
+            value = tomllib.loads(f"value = {raw}")["value"]
+        except tomllib.TOMLDecodeError:
+            value = raw
+        values[key] = value
+    return values
 
 
 def create_skillset(
@@ -727,13 +776,19 @@ def _render_value(value: Any) -> str:
         return "true" if value else "false"
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False)
-    if isinstance(value, int):
-        return str(value)
+    if isinstance(value, (int, float)):
+        return repr(value)
     if isinstance(value, Sequence):
         return "[" + ", ".join(_render_value(item) for item in value) + "]"
     if isinstance(value, Mapping):
-        return "{ " + ", ".join(f"{key} = {_render_value(item)}" for key, item in value.items()) + " }"
+        return "{ " + ", ".join(f"{_render_key(key)} = {_render_value(item)}" for key, item in value.items()) + " }"
     raise ConfigError(f"cannot render TOML value {value!r}")
+
+
+def _render_key(key: Any) -> str:
+    if isinstance(key, str) and _BARE_KEY.fullmatch(key):
+        return key
+    return json.dumps(str(key), ensure_ascii=False)
 
 
 def _finish_change(

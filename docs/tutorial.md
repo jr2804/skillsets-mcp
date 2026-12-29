@@ -256,7 +256,8 @@ A source string is one of:
 - **full URL** — `https://…`, `git@host:…`, `file://…`, including `/tree/<ref>/<path>`
   URLs.
 - **a table** for options: `{ path = "…", ref = "…", optional = true, kind = "skills",
-  select = "…", exclude = […] }`.
+  select = "…", exclude = […], omit = […], frontmatter = { … },
+  frontmatter_remove = […], patches = […] }`.
 
 Repository subdirectories are relative to a conventional root: `skills/` for
 `kind = "skills"` (the default), `skillsets/` for `kind = "skillsets"`. When that
@@ -270,6 +271,30 @@ subdirectory.
 a list of globs; a pattern starting with `re:` is a regular expression. A strict
 source whose selection matches nothing is an error; an `optional = true` source is
 skipped with a warning.
+
+The four shaping keys adjust a source's skills without editing the repository or
+local directory: `omit` removes files matching a path glob relative to each skill
+directory (`references/**`, `**/*.tmp`, never `SKILL.md`); `frontmatter` overrides
+YAML frontmatter keys (nested tables merge, scalars and lists replace);
+`frontmatter_remove` deletes keys; and `patches` lists unified diff files resolved
+relative to the configuration file that declared the skillset. An omit pattern that
+matches nothing is an error. The shaped skills live in `derived/` under the cache,
+keyed by content and options, and `sync` clears that directory. For example:
+
+```toml
+[skillsets.review]
+sources = [{
+  path = "acme/skill-library/skills/review",
+  omit = ["references/**"],
+  frontmatter = { description = "Review changes with the team checklist." },
+  frontmatter_remove = ["experimental"],
+  patches = ["patches/review.patch"],
+}]
+```
+
+`install` refuses a source that uses `patches` because it copies only the
+configuration, not the patch files; keep patched sources in a local configuration.
+The manage CLI verbs and MCP tools accept the same shaping options.
 
 `kind = "skillsets"` reads the source as a remote declaration rather than a set of
 skills: its configuration files are loaded from the cache, and its skillsets become
@@ -291,6 +316,8 @@ Resolution is a small, predictable pipeline:
    - a source path with a `SKILL.md` is one skill;
    - a container is scanned up to three levels; a `SKILL.md` at a shallower level stops
      the scan below it, so the shallowest skill shadows a deeper one.
+   - shaping (`omit`, `patches`, frontmatter) runs on a derived copy before the
+     skill is loaded, never on the original source.
 5. Merge the skills by name. A name provided twice is an error, whether two sources or
    one source listed twice provides it.
 
@@ -503,6 +530,8 @@ the published table whole.
 | `source './skills' is a local path and cannot pin a ref` | Remove `ref` or `@ref` from a local path; only git sources can be pinned. |
 | `source '…' names unknown backend 'x' — known: …` | Use a built-in (`gh`, `gl`, `cb`) or declare `[backends.x]`. |
 | `source '…' matched no skills` | `select`/`exclude` matched nothing (or the source is empty); fix the patterns, or mark the source `optional = true`. |
+| `source '…': omit pattern '…' matched no files` | The `omit` glob matched no file in any skill of the source; fix the pattern. |
+| `source '…': patch '…': …` | A patch file is missing, not UTF-8, or does not apply; check the `patches` path relative to the declaring config and the diff context. |
 | `remote skillset sources form a cycle: …` | Remove the back-reference between remote declarations. |
 | `skill 'x' is provided by both … and …` | Two sources provide the same skill name; move one to a skillset the other does not include, or rename one skill. |
 | `skillset 'x' resolved to 0 skills — run skillsets-mcp sync` | Nothing resolved: sync, check the paths, or check that the directories contain `SKILL.md`. A skillset with only local sources drops the `— run …` part. |

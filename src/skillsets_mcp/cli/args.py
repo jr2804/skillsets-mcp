@@ -104,6 +104,28 @@ ExcludeOption = Annotated[
     list[str] | None,
     Parameter(name="--exclude", help="Drop skills whose name matches this glob or re: pattern; repeatable."),
 ]
+OmitOption = Annotated[
+    list[str] | None,
+    Parameter(name="--omit", help="Omit files matching this glob relative to each skill directory; repeatable."),
+]
+FrontmatterOption = Annotated[
+    list[str] | None,
+    Parameter(
+        name="--frontmatter",
+        help="Override a skill frontmatter key as KEY=VALUE (TOML when it parses, else a string); repeatable.",
+    ),
+]
+FrontmatterRemoveOption = Annotated[
+    list[str] | None,
+    Parameter(name="--frontmatter-remove", help="Remove a top-level frontmatter key; repeatable."),
+]
+PatchOption = Annotated[
+    list[str] | None,
+    Parameter(
+        name="--patch",
+        help="Unified diff to apply to each skill directory, relative to the declaring config file; repeatable.",
+    ),
+]
 Transport = Annotated[str, Parameter(help="Transport to serve on: stdio or http.")]
 Host = Annotated[str, Parameter(help="Host to bind for the http transport.")]
 Port = Annotated[int, Parameter(help="Port to bind for the http transport.")]

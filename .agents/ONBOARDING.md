@@ -52,6 +52,7 @@ uv run skillsets-mcp install --list gh:jr2804/sdo-skills  # inspect a repository
 | `examples/basic.toml` | Reference skillsets |
 | `src/skillsets_mcp/config.py` | Skillset tables over `config_hierarchy` |
 | `src/skillsets_mcp/sources.py` | Source syntax |
+| `src/skillsets_mcp/shaping.py` | Derived skill copies: omit, patches, frontmatter |
 | `src/skillsets_mcp/git.py` | dulwich wrappers — no git executable |
 | `src/skillsets_mcp/install.py` | Repository probing and configuration rendering |
 | `src/skillsets_mcp/manage.py` | Writing skillsets (create/edit/delete, sources, includes; scope/file targeting) |

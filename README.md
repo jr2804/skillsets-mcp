@@ -425,11 +425,12 @@ A source is one of:
 - a full URL — `https://…`, `git@host:…`, `file://…`, including repository
   `/tree/<ref>/<path>` URLs
 - a table for options: `{ path = "…", ref = "…", optional = true, kind = "skills",
-  select = "…", exclude = […] }`. `kind = "skillsets"` reads the source as a remote
-  skillsets declaration and resolves the skillsets it includes recursively; `select`
-  and `exclude` take glob patterns or `re:` regular expressions, and a source whose
-  patterns match nothing is an error unless it is optional. A source pinned through
-  the table's `ref` is named `path@ref` by `sync`, `catalog`, `check` and
+  select = "…", exclude = […], omit = […], frontmatter = { … },
+  frontmatter_remove = […], patches = […] }`. `kind = "skillsets"` reads the source as
+  a remote skillsets declaration and resolves the skillsets it includes recursively;
+  `select` and `exclude` take glob patterns or `re:` regular expressions, and a source
+  whose patterns match nothing is an error unless it is optional. A source pinned
+  through the table's `ref` is named `path@ref` by `sync`, `catalog`, `check` and
   `skills.lock.toml`
 
 Repository sources resolve a subdirectory below the conventional root for their kind
@@ -443,6 +444,18 @@ be overridden.
 
 `ref` pins a git source only. A local path that names one — `{ path = "./skills",
 ref = "v1" }` or `./skills@v1` — is an error, because nothing would honour the pin.
+
+Shaping options adjust a source's skills without touching its files. `omit` drops
+files matching a glob relative to each skill directory (`references/**`, `**/*.tmp`);
+a pattern may not match `SKILL.md`, and a pattern matching nothing is an error.
+`frontmatter` overrides keys in each skill's YAML frontmatter (nested tables merge,
+scalars and lists replace), `frontmatter_remove` deletes keys, and `patches` lists
+unified diff files resolved relative to the configuration file that declared the
+skillset. Shaping copies each skill into `derived/` under the cache, keyed by its
+content and options; checkouts and local sources are never modified, and `sync`
+clears the derived cache. `install` cannot carry patch files and refuses a source
+that uses `patches` — declare such sources in a local configuration instead. The
+manage CLI verbs and MCP tools accept the same options.
 
 If the path itself contains a `SKILL.md`, it is one skill; otherwise the directory is a
 container scanned up to three levels deep, and the shallowest `SKILL.md` shadows deeper

@@ -15,13 +15,17 @@ When the conventional directory does not exist the repository root is used inste
 ``//`` forces a repository-root path.
 
 The string form can be replaced by a table that adds ``optional``, ``ref``, ``kind``,
-``select`` and ``exclude``:
+``select``, ``exclude``, ``omit``, ``frontmatter``, ``frontmatter_remove`` and
+``patches``:
 
     { path = "gh:owner/repo", select = "sdo-*", exclude = "*-legacy" }
     { path = "gh:owner/repo/team", kind = "skillsets", select = "3gpp" }
+    { path = "gh:owner/repo", omit = "assets/**", frontmatter = { license = "MIT" } }
 
 ``select`` and ``exclude`` are glob patterns; a pattern starting with ``re:`` is a
-regular expression. Only a git source takes a ref: a local directory has no history
+regular expression. ``omit`` globs are relative to each skill directory and cannot
+match ``SKILL.md``. ``patches`` are unified-diff paths relative to the declaring
+configuration file. Only a git source takes a ref: a local directory has no history
 to pin, so a ``ref`` on one is refused rather than read and dropped.
 """
 
@@ -30,7 +34,7 @@ from __future__ import annotations
 import fnmatch
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -87,6 +91,10 @@ class GitSource(Source):
     kind: str = "skills"
     select: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
+    omit: tuple[str, ...] = ()
+    frontmatter: Mapping[str, Any] = field(default_factory=dict)
+    frontmatter_remove: tuple[str, ...] = ()
+    patches: tuple[str, ...] = ()
     #: Whether ``subdir`` is relative to the repository root instead of the conventional root.
     from_root: bool = False
     #: The backend name and repository path when this source was written with a backend prefix.
@@ -103,9 +111,32 @@ class LocalSource(Source):
     kind: str = "skills"
     select: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
+    omit: tuple[str, ...] = ()
+    frontmatter: Mapping[str, Any] = field(default_factory=dict)
+    frontmatter_remove: tuple[str, ...] = ()
+    patches: tuple[str, ...] = ()
 
 
 SkillSource = GitSource | LocalSource
+
+
+@dataclass(frozen=True)
+class _Options:
+    """The optional source-table keys shared by every source shape."""
+
+    optional: bool = False
+    kind: str = "skills"
+    select: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
+    omit: tuple[str, ...] = ()
+    frontmatter: Mapping[str, Any] = field(default_factory=dict)
+    frontmatter_remove: tuple[str, ...] = ()
+    patches: tuple[str, ...] = ()
+
+
+def has_shaping(source: SkillSource) -> bool:
+    """Whether ``source`` changes its skills before serving them."""
+    return bool(source.omit or source.frontmatter or source.frontmatter_remove or source.patches)
 
 
 def validate_backend(name: str, body: Mapping[str, Any], where: str) -> Backend:
@@ -153,9 +184,9 @@ def parse_source(
 ) -> SkillSource:
     """Parse one ``sources`` entry, naming ``where`` in error messages."""
     if isinstance(spec, str):
-        locator, ref, optional, kind, select, exclude = spec, None, False, default_kind, (), ()
+        locator, ref, options = spec, None, _Options(kind=default_kind)
     elif isinstance(spec, Mapping):
-        locator, ref, optional, kind, select, exclude = _table(spec, where, default_kind)
+        locator, ref, options = _table(spec, where, default_kind)
     else:
         raise ConfigError(f"{where}: a source must be a string or a table, not {type(spec).__name__}")
     locator = locator.strip()
@@ -169,9 +200,9 @@ def parse_source(
     key_ref = ref if ref is not None and inline_ref is None else None
     ref = ref if ref is not None else inline_ref
     if _URL.match(body) or _GIT_SSH.match(body):
-        return _named(_git(locator, body, ref, optional, where=where, kind=kind, select=select, exclude=exclude), key_ref)
+        return _named(_git(locator, body, ref, options, where=where), key_ref)
     if _WINDOWS_ABS.match(body) or body.startswith(("/", "~", "./", "../", ".\\", "..\\")):
-        return _local(locator, body, ref, optional, where=where, kind=kind, select=select, exclude=exclude)
+        return _local(locator, body, ref, options, where=where)
     prefix = _BACKEND.match(body)
     if prefix is not None:
         available = {**BUILTIN_BACKENDS, **(backends or {})}
@@ -180,33 +211,17 @@ def parse_source(
         if backend is None:
             known = ", ".join(sorted(available))
             raise ConfigError(f"{where}: source {locator!r} names unknown backend {name!r} — known: {known}")
-        return _named(
-            _backend_source(
-                locator,
-                backend,
-                prefix["rest"],
-                ref,
-                optional,
-                where=where,
-                kind=kind,
-                select=select,
-                exclude=exclude,
-            ),
-            key_ref,
-        )
-    return _local(locator, body, ref, optional, where=where, kind=kind, select=select, exclude=exclude)
+        return _named(_backend_source(locator, backend, prefix["rest"], ref, options, where=where), key_ref)
+    return _local(locator, body, ref, options, where=where)
 
 
 def _local(
     locator: str,
     body: str,
     ref: str | None,
-    optional: bool,
+    options: _Options,
     *,
     where: str,
-    kind: str,
-    select: tuple[str, ...],
-    exclude: tuple[str, ...],
 ) -> LocalSource:
     """A directory on this machine.
 
@@ -218,10 +233,14 @@ def _local(
     return LocalSource(
         locator=locator,
         path=Path(body).expanduser(),
-        optional=optional,
-        kind=kind,
-        select=select,
-        exclude=exclude,
+        optional=options.optional,
+        kind=options.kind,
+        select=options.select,
+        exclude=options.exclude,
+        omit=options.omit,
+        frontmatter=options.frontmatter,
+        frontmatter_remove=options.frontmatter_remove,
+        patches=options.patches,
     )
 
 
@@ -241,8 +260,20 @@ def _table(
     spec: Mapping[str, Any],
     where: str,
     default_kind: str,
-) -> tuple[str, str | None, bool, str, tuple[str, ...], tuple[str, ...]]:
-    unknown = set(spec) - {"path", "ref", "optional", "kind", "select", "exclude"}
+) -> tuple[str, str | None, _Options]:
+    keys = {
+        "path",
+        "ref",
+        "optional",
+        "kind",
+        "select",
+        "exclude",
+        "omit",
+        "frontmatter",
+        "frontmatter_remove",
+        "patches",
+    }
+    unknown = set(spec) - keys
     if unknown:
         raise ConfigError(f"{where}: unknown source key(s): {', '.join(sorted(unknown))}")
     locator = spec.get("path")
@@ -257,9 +288,65 @@ def _table(
     kind = spec.get("kind", default_kind)
     if kind not in KINDS:
         raise ConfigError(f"{where}: source {locator!r} has an invalid 'kind' {kind!r} — use skills or skillsets")
-    select = _patterns(spec, "select", locator, where)
-    exclude = _patterns(spec, "exclude", locator, where)
-    return locator, ref, optional, kind, select, exclude
+    return (
+        locator,
+        ref,
+        _Options(
+            optional=optional,
+            kind=kind,
+            select=_patterns(spec, "select", locator, where),
+            exclude=_patterns(spec, "exclude", locator, where),
+            omit=_omit_patterns(spec, locator, where),
+            frontmatter=_frontmatter(spec, locator, where),
+            frontmatter_remove=_patterns(spec, "frontmatter_remove", locator, where),
+            patches=_patterns(spec, "patches", locator, where),
+        ),
+    )
+
+
+def _omit_patterns(spec: Mapping[str, Any], locator: str, where: str) -> tuple[str, ...]:
+    patterns = _patterns(spec, "omit", locator, where)
+    for pattern in patterns:
+        parts = pattern.split("/")
+        if pattern.startswith("/") or "\\" in pattern or _WINDOWS_ABS.match(pattern) or any(part in {"", ".", ".."} for part in parts):
+            raise ConfigError(f"{where}: source {locator!r} has an invalid omit pattern {pattern!r} — use a relative path")
+        if omit_matches("SKILL.md", pattern):
+            raise ConfigError(f"{where}: source {locator!r} omit pattern {pattern!r} would match SKILL.md")
+    return patterns
+
+
+def _frontmatter(spec: Mapping[str, Any], locator: str, where: str) -> Mapping[str, Any]:
+    value = spec.get("frontmatter")
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping) or not all(isinstance(key, str) and key.strip() for key in value):
+        raise ConfigError(f"{where}: source {locator!r}: 'frontmatter' must be a table with non-empty keys")
+    return dict(value)
+
+
+def omit_matches(relative: str, pattern: str) -> bool:
+    """Whether a file path relative to a skill directory matches an omit pattern."""
+    return re.fullmatch(_glob_regex(pattern), relative) is not None
+
+
+def _glob_regex(pattern: str) -> str:
+    """Translate an omit glob into a regex: ``*`` stays in one segment, ``**`` crosses them."""
+    parts: list[str] = []
+    index = 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            parts.append("(?:.*/)?")
+            index += 3
+        elif pattern.startswith("**", index):
+            parts.append(".*")
+            index += 2
+        elif pattern[index] == "*":
+            parts.append("[^/]*")
+            index += 1
+        else:
+            parts.append(re.escape(pattern[index]))
+            index += 1
+    return "^" + "".join(parts) + "$"
 
 
 def _patterns(spec: Mapping[str, Any], key: str, locator: str, where: str) -> tuple[str, ...]:
@@ -294,12 +381,9 @@ def _git(
     locator: str,
     body: str,
     ref: str | None,
-    optional: bool,
+    options: _Options,
     *,
     where: str,
-    kind: str,
-    select: tuple[str, ...],
-    exclude: tuple[str, ...],
 ) -> GitSource:
     tree = _TREE.fullmatch(body)
     subdir = None
@@ -318,10 +402,14 @@ def _git(
         url=body,
         ref=ref,
         subdir=subdir,
-        optional=optional,
-        kind=kind,
-        select=select,
-        exclude=exclude,
+        optional=options.optional,
+        kind=options.kind,
+        select=options.select,
+        exclude=options.exclude,
+        omit=options.omit,
+        frontmatter=options.frontmatter,
+        frontmatter_remove=options.frontmatter_remove,
+        patches=options.patches,
         from_root=from_root,
     )
 
@@ -331,12 +419,9 @@ def _backend_source(
     backend: Backend,
     rest: str,
     ref: str | None,
-    optional: bool,
+    options: _Options,
     *,
     where: str,
-    kind: str,
-    select: tuple[str, ...],
-    exclude: tuple[str, ...],
 ) -> GitSource:
     if backend.repo_segments is not None:
         parts = rest.replace("\\", "/").split("/")
@@ -357,17 +442,21 @@ def _backend_source(
         repo_path, subdir_raw, from_root = rest, None, False
     repo_path = repo_path.removesuffix(".git")
     _repository_path(repo_path, locator, where)
-    subdir = None if subdir_raw is None else _subdir(subdir_raw, locator, where, conventional=None if from_root else kind)
+    subdir = None if subdir_raw is None else _subdir(subdir_raw, locator, where, conventional=None if from_root else options.kind)
     url = backend.url.replace("{repo}", repo_path)
     return GitSource(
         locator=locator,
         url=url,
         ref=ref,
         subdir=subdir,
-        optional=optional,
-        kind=kind,
-        select=select,
-        exclude=exclude,
+        optional=options.optional,
+        kind=options.kind,
+        select=options.select,
+        exclude=options.exclude,
+        omit=options.omit,
+        frontmatter=options.frontmatter,
+        frontmatter_remove=options.frontmatter_remove,
+        patches=options.patches,
         from_root=from_root,
         backend=backend.name,
         repo_path=repo_path,

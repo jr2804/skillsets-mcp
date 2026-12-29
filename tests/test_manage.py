@@ -355,7 +355,7 @@ def test_unknown_table_keys_survive_a_rewrite(tmp_path: Path, make_skill: WRITE,
 def test_unrenderable_values_are_refused(tmp_path: Path, make_skill: WRITE, mgr: manage.Manager) -> None:
     make_skill("skills/one")
     path = tmp_path / "skillsets.toml"
-    path.write_text('[skillsets.demo]\nratio = 1.5\nsources = ["./skills/one"]\n', encoding="utf-8", newline="\n")
+    path.write_text('[skillsets.demo]\nwhen = 2026-01-01\nsources = ["./skills/one"]\n', encoding="utf-8", newline="\n")
 
     with pytest.raises(ConfigError, match="cannot render"):
         mgr.edit_skillset("demo", title="Demo")

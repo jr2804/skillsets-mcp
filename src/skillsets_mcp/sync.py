@@ -80,6 +80,9 @@ def sync_sources(
     if locked or frozen:
         return SyncResult(commits=dict(commits), skipped=tuple(skipped), lock=selected_lock if selected_lock.exists() else None)
     lock = write_lock(cache_root, entries, path=selected_lock) if entries else None
+    derived = cache_root / "derived"
+    if derived.exists():
+        shutil.rmtree(derived, ignore_errors=True)
     return SyncResult(commits=dict(commits), skipped=tuple(skipped), lock=lock)
 
 

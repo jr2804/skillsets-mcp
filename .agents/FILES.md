@@ -17,7 +17,8 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | CLI entry points       | `src/skillsets_mcp/cli/`            | `app.py` (Cyclopts app), `args.py`, `commands.py` |
 | Configuration loader   | `src/skillsets_mcp/config.py`                                   | `CONFIG_ENV`, `HIERARCHY`, `config_entries`, `config_paths`, `config_files`, `load_config`, `load_configuration` (delegating to the external `config_hierarchy` package) |
 | Declaration resolution | `src/skillsets_mcp/declaration.py`                             | `HIERARCHY`, `SPELLINGS`, `advertised_files`, `directory_files`, `project_files`, `scope_files`, `is_local` — the only place that knows which files a project declares its skillsets in |
-| Source parsing         | `src/skillsets_mcp/sources.py`                                  | `parse_source`, `GitSource`, `LocalSource`, `Backend`, `BUILTIN_BACKENDS`, `validate_backend` |
+| Source parsing         | `src/skillsets_mcp/sources.py`                                  | `parse_source`, `GitSource`, `LocalSource`, `Backend`, `BUILTIN_BACKENDS`, `validate_backend`, `omit_matches`, `has_shaping` |
+| Skill shaping          | `src/skillsets_mcp/shaping.py`                                  | `shape_skills` (derived cache copies: omit, unified-diff patches, frontmatter merge/remove) |
 | Cache and lock         | `src/skillsets_mcp/cache.py`                                    | `CACHE_ENV`, `LOCK_ENV`, `LOCKED_ENV`, `source_dir`, `resolve_lock`, `is_locked`, `read_lock`, `write_lock`, `content_checksum`, `LockEntry`, `LockState` |
 | Git access             | `src/skillsets_mcp/git.py`                                      | `clone`, `update`, `head`, `origin`, `tag_at_head`, `repo_root` (dulwich) |
 | Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`, `ensure_cached`, lock verification and `--frozen` checkout |
@@ -48,10 +49,14 @@ Kept compact — agents hallucinate less when they know where definitions live.
   a git source takes a `ref`. Conventional subdirectories resolve below `skills/` or
   `skillsets/` (root fallback; `//` forces root), and `kind = "skillsets"` sources are
   remote declarations resolved recursively. `select`/`exclude` filter by glob or
-  `re:` regex. A relative local path resolves against the directory of the config file
-  that declared the skillset, not the working directory. A skill name may be provided
-  only once across a skillset and the skillsets it includes; a duplicate is an error
-  naming the source, or both sources.
+  `re:` regex. `omit` removes files by path glob relative to each skill directory;
+  `patches` are unified diff files relative to the declaring config; `frontmatter`
+  overrides/merges YAML keys and `frontmatter_remove` drops them; shaping runs on
+  copies under `<cache>/derived/`, never the original. A relative local path resolves
+  against the directory of the config file that declared the skillset, not the
+  working directory. A skill name may be provided only once across a skillset and
+  the skillsets it includes; a duplicate is an error naming the source, or both
+  sources.
 - Inside a skill, files are addressed relative to the skill root
   (`references/procedures.md`, not `<skill-id>/references/…`).
 - `Skill.files` values are **bytes** on the client side; the server decodes them with

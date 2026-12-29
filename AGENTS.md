@@ -125,7 +125,9 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    backend, resolve subdirectories below the conventional `skills/` or `skillsets/`
    root (repository root fallback, `//` forces root), and `kind = "skillsets"` sources
    are remote declarations resolved recursively. `select`/`exclude` filter by glob or
-   `re:` regex; a strict empty match is an error.
+   `re:` regex; a strict empty match is an error. `omit`/`frontmatter`/
+   `frontmatter_remove`/`patches` shape skills on a copy in the cache's `derived/`
+   directory, never in the checkout or local source; `install` refuses `patches`.
 4. **No validation of our own.** Parsing a skill belongs to FastMCP's `Skill` model
    ("Skill folder 'x' must match its SKILL.md name 'y'"); we wrap its error as
    `CatalogError` and add no second opinion. Only rules FastMCP has no opinion on
@@ -156,8 +158,9 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    `--locked`/`SKILLSETS_LOCKED`, `sync --frozen`, and exit code 1 on any error stay
    stable unless the change is deliberate. `--config`/`SKILLSETS_CONFIG` accept files,
    directories or remote declaration sources (`gh:…`, URLs). Source table keys are
-   `path`, `ref`, `optional`, `kind`, `select`, `exclude`. Bare invocation prints help
-   and exits 0 (Cyclopts; `tests/test_cli.py` pins the exit codes). `install` names
+   `path`, `ref`, `optional`, `kind`, `select`, `exclude`, `omit`, `frontmatter`,
+   `frontmatter_remove`, `patches`. Bare invocation prints help and exits 0
+   (Cyclopts; `tests/test_cli.py` pins the exit codes). `install` names
    every table it writes `<owner>-<repo>-<skillset>` (`<namespace>-<skillset>` with
    `--namespace`), the skillsets it includes too. `validate` checks the declaration
    alone — no cache, no network; `check` resolves the sources against the cache.
