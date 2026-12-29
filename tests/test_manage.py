@@ -16,7 +16,8 @@ WRITE = Callable[..., Path]
 
 
 def test_create_in_a_project_that_declares_nothing(tmp_path: Path, make_skill: WRITE, mgr: manage.Manager) -> None:
-    target = mgr.create_skillset("demo", sources=[skill(tmp_path, make_skill, "skills/one")], title="Demo")
+    change = mgr.create_skillset("demo", sources=[skill(tmp_path, make_skill, "skills/one")], title="Demo")
+    target = change.path
 
     assert target == tmp_path / "skillsets.local.toml"
     assert '[skillsets."demo"]' in target.read_text(encoding="utf-8")
@@ -35,7 +36,7 @@ def test_create_appends_to_the_closest_project_file(tmp_path: Path, make_skill: 
     declared.write_text('[skillsets.base]\nsources = ["./skills/one"]\n', encoding="utf-8", newline="\n")
     make_skill("skills/one")
 
-    target = mgr.create_skillset("extra", sources=["./skills/one"])
+    target = mgr.create_skillset("extra", sources=["./skills/one"]).path
 
     assert target == declared
     assert sorted(load_config([declared]).skillsets) == ["base", "extra"]
@@ -44,8 +45,8 @@ def test_create_appends_to_the_closest_project_file(tmp_path: Path, make_skill: 
 def test_create_user_scope_and_global_alias(tmp_path: Path, make_skill: WRITE, mgr: manage.Manager) -> None:
     make_skill("skills/one")
 
-    user = mgr.create_skillset("mine", sources=["./skills/one"], scope="user")
-    glob = mgr.create_skillset("also-mine", sources=["./skills/one"], scope="global")
+    user = mgr.create_skillset("mine", sources=["./skills/one"], scope="user").path
+    glob = mgr.create_skillset("also-mine", sources=["./skills/one"], scope="global").path
 
     home = tmp_path / "home"
     assert user == home / ".config" / "skillsets" / "config.toml"
@@ -56,7 +57,7 @@ def test_create_user_scope_and_global_alias(tmp_path: Path, make_skill: WRITE, m
 def test_create_with_an_explicit_relative_file(tmp_path: Path, make_skill: WRITE, mgr: manage.Manager) -> None:
     make_skill("skills/one")
 
-    target = mgr.create_skillset("demo", sources=["./skills/one"], file=Path("local/extra.toml"))
+    target = mgr.create_skillset("demo", sources=["./skills/one"], file=Path("local/extra.toml")).path
 
     assert target == tmp_path / "local" / "extra.toml"
     assert target.is_file()
@@ -66,7 +67,7 @@ def test_create_with_table_form_sources(tmp_path: Path, mgr: manage.Manager) -> 
     target = mgr.create_skillset(
         "demo",
         sources=[{"path": "gh:acme/lib/skills/x", "ref": "v1", "optional": True, "select": ["x-*"], "exclude": ["x-old"]}],
-    )
+    ).path
 
     text = target.read_text(encoding="utf-8")
     assert '"gh:acme/lib/skills/x"' in text
@@ -128,12 +129,12 @@ def test_edit_title_and_description(tmp_path: Path, make_skill: WRITE, mgr: mana
     make_skill("skills/one")
     mgr.create_skillset("demo", sources=["./skills/one"], title="Demo")
 
-    target = mgr.edit_skillset("demo", description="A demo.")
+    target = mgr.edit_skillset("demo", description="A demo.").path
     loaded = load_config([target])
     assert loaded.skillsets["demo"].description == "A demo."
     assert loaded.skillsets["demo"].title == "Demo"
 
-    target = mgr.edit_skillset("demo", title="")
+    target = mgr.edit_skillset("demo", title="").path
     assert load_config([target]).skillsets["demo"].title == ""
 
     with pytest.raises(ConfigError, match="nothing to edit"):
@@ -158,7 +159,7 @@ def test_edit_winning_definition_file_when_shadowed(tmp_path: Path, make_skill: 
     (tmp_path / "skillsets.toml").write_text('[skillsets.demo]\nsources = ["./skills/one"]\n', encoding="utf-8", newline="\n")
     (tmp_path / "skillsets.local.toml").write_text('[skillsets.demo]\nsources = ["./skills/two"]\n', encoding="utf-8", newline="\n")
 
-    target = mgr.add_source("demo", "./skills/one")
+    target = mgr.add_source("demo", "./skills/one").path
 
     assert target == tmp_path / "skillsets.local.toml"
     loaded = load_config(manage.declaration.scope_files(tmp_path, tmp_path / "home"))
@@ -170,10 +171,10 @@ def test_delete_removes_the_table_and_then_the_file(tmp_path: Path, make_skill: 
     mgr.create_skillset("demo", sources=["./skills/one"])
     mgr.create_skillset("extra", sources=["./skills/one"])
 
-    target = mgr.delete_skillset("demo")
+    target = mgr.delete_skillset("demo").path
     assert sorted(load_config([target]).skillsets) == ["extra"]
 
-    target = mgr.delete_skillset("extra")
+    target = mgr.delete_skillset("extra").path
     assert not target.exists()
 
 
@@ -289,7 +290,7 @@ def test_a_preexisting_break_elsewhere_does_not_veto_an_edit(tmp_path: Path, mak
         newline="\n",
     )
 
-    target = mgr.add_source("demo", "gh:acme/lib/skills/x")
+    target = mgr.add_source("demo", "gh:acme/lib/skills/x").path
 
     assert "gh:acme/lib/skills/x" in target.read_text(encoding="utf-8")
 
@@ -303,7 +304,7 @@ def test_create_include_against_a_broken_configuration(tmp_path: Path, make_skil
     )
     fresh = tmp_path / "fresh.toml"
 
-    target = mgr.create_skillset("demo", include=["base"], file=fresh)
+    target = mgr.create_skillset("demo", include=["base"], file=fresh).path
 
     assert target == fresh
     assert '[skillsets."demo"]' in fresh.read_text(encoding="utf-8")
@@ -372,7 +373,7 @@ def test_functions_without_a_manager(tmp_path: Path, fake_home: Path, make_skill
     """The module-level functions take cwd/home explicitly; Manager is only a binding."""
     make_skill("skills/one")
 
-    target = manage.create_skillset("demo", sources=["./skills/one"], cwd=tmp_path, home=fake_home)
+    target = manage.create_skillset("demo", sources=["./skills/one"], cwd=tmp_path, home=fake_home).path
     assert manage.target_file(skillset="demo", cwd=tmp_path, home=fake_home) == target
     assert manage.target_file(scope="user", cwd=tmp_path, home=fake_home) == fake_home / ".config" / "skillsets" / "config.toml"
     with pytest.raises(ConfigError, match="unknown scope"):
@@ -386,7 +387,7 @@ def test_delete_with_an_explicit_file_outside_discovery(tmp_path: Path, make_ski
     elsewhere = tmp_path / "elsewhere" / "mine.toml"
     mgr.create_skillset("demo", sources=["./skills/one"], file=elsewhere)
 
-    target = mgr.delete_skillset("demo", file=elsewhere)
+    target = mgr.delete_skillset("demo", file=elsewhere).path
 
     assert target == elsewhere
     assert not elsewhere.exists()
@@ -455,6 +456,76 @@ def test_delete_first_table_of_two(tmp_path: Path, make_skill: WRITE, mgr: manag
 
 def test_lstrip_blank_skips_leading_blank_lines() -> None:
     assert manage._lstrip_blank(["", "  ", "[skillsets.x]"]) == ["[skillsets.x]"]
+
+
+def test_preview_and_dry_run_leave_the_target_untouched(tmp_path: Path, make_skill: WRITE, mgr: manage.Manager) -> None:
+    make_skill("skills/one")
+    path = tmp_path / "skillsets.local.toml"
+
+    preview = mgr.create_skillset("demo", sources=["./skills/one"], dry_run=True)
+
+    assert preview.path == path
+    assert preview.changed
+    assert preview.before == ""
+    assert '[skillsets."demo"]' in preview.after
+    assert "--- " in preview.diff()
+    assert "+++ " in preview.diff()
+    assert not path.exists()
+
+    mgr.create_skillset("demo", sources=["./skills/one"])
+    before = path.read_text(encoding="utf-8")
+    unchanged = mgr.edit_skillset("demo", title="", dry_run=True)
+    assert not unchanged.changed
+    assert unchanged.diff() == ""
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_dry_run_creates_and_removes_missing_parent_directories(tmp_path: Path, mgr: manage.Manager) -> None:
+    target = tmp_path / "nested" / "deeper" / "mine.toml"
+
+    change = mgr.create_skillset("demo", sources=["gh:acme/lib/skills/x"], file=target, dry_run=True)
+
+    assert change.path == target
+    assert not target.exists()
+    assert not target.parent.exists()
+
+
+def test_dry_run_validates_the_merged_configuration(tmp_path: Path, make_skill: WRITE, mgr: manage.Manager) -> None:
+    make_skill("skills/one")
+    mgr.create_skillset("base", sources=["./skills/one"])
+    mgr.create_skillset("demo", include=["base"])
+    path = tmp_path / "skillsets.local.toml"
+    before = path.read_text(encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="rolled back"):
+        mgr.delete_skillset("base", dry_run=True)
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_dry_run_skips_merged_validation_when_config_is_already_broken(tmp_path: Path, make_skill: WRITE, mgr: manage.Manager) -> None:
+    make_skill("skills/one")
+    (tmp_path / "skillsets.toml").write_text("broken = [", encoding="utf-8")
+    fresh = tmp_path / "fresh.toml"
+
+    change = mgr.create_skillset("demo", sources=["./skills/one"], file=fresh, dry_run=True)
+
+    assert change.changed
+    assert not fresh.exists()
+
+
+def test_candidate_validation_without_text_on_an_unrelated_path(tmp_path: Path) -> None:
+    path = tmp_path / "fresh.toml"
+
+    manage._validate_candidate(path, "", cwd=tmp_path, home=tmp_path, before_ok=True)
+
+    assert not path.exists()
+
+
+def test_change_path_is_the_file_to_use(tmp_path: Path) -> None:
+    change = manage.Change(path=tmp_path / "x.toml", before="a\n", after="b\n")
+
+    assert change.changed
+    assert change.diff().startswith("--- ")
 
 
 @pytest.fixture

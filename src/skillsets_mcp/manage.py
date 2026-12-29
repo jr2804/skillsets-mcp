@@ -27,8 +27,11 @@ result would not load.
 
 from __future__ import annotations
 
+import difflib
 import json
+import os
 import re
+import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -48,6 +51,33 @@ _SOURCE_KEYS = ("path", "ref", "optional", "kind", "select", "exclude")
 
 #: One ``sources`` entry as a caller writes it: a locator string, or a table.
 SourceSpec = str | Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class Change:
+    """One computed manage change: its file, old and new text, and unified diff."""
+
+    path: Path
+    before: str
+    after: str
+
+    @property
+    def changed(self) -> bool:
+        """Whether the operation changes the file at all."""
+        return self.before != self.after
+
+    def diff(self) -> str:
+        """A unified diff between the file before and after the change."""
+        if not self.changed:
+            return ""
+        return "".join(
+            difflib.unified_diff(
+                self.before.splitlines(keepends=True),
+                self.after.splitlines(keepends=True),
+                fromfile=str(self.path),
+                tofile=str(self.path),
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -71,7 +101,8 @@ class Manager:
         description: str = "",
         scope: str = "project",
         file: Path | None = None,
-    ) -> Path:
+        dry_run: bool = False,
+    ) -> Change:
         """Create a skillset; see :func:`create_skillset`."""
         return create_skillset(
             name,
@@ -81,6 +112,7 @@ class Manager:
             description=description,
             scope=scope,
             file=file,
+            dry_run=dry_run,
             cwd=self.cwd,
             home=self.home,
         )
@@ -93,29 +125,39 @@ class Manager:
         description: str | None = None,
         scope: str = "project",
         file: Path | None = None,
-    ) -> Path:
+        dry_run: bool = False,
+    ) -> Change:
         """Edit a skillset's properties; see :func:`edit_skillset`."""
-        return edit_skillset(name, title=title, description=description, scope=scope, file=file, cwd=self.cwd, home=self.home)
+        return edit_skillset(
+            name,
+            title=title,
+            description=description,
+            scope=scope,
+            file=file,
+            dry_run=dry_run,
+            cwd=self.cwd,
+            home=self.home,
+        )
 
-    def delete_skillset(self, name: str, *, scope: str = "project", file: Path | None = None) -> Path:
+    def delete_skillset(self, name: str, *, scope: str = "project", file: Path | None = None, dry_run: bool = False) -> Change:
         """Delete a skillset; see :func:`delete_skillset`."""
-        return delete_skillset(name, scope=scope, file=file, cwd=self.cwd, home=self.home)
+        return delete_skillset(name, scope=scope, file=file, dry_run=dry_run, cwd=self.cwd, home=self.home)
 
-    def add_source(self, name: str, source: SourceSpec, *, scope: str = "project", file: Path | None = None) -> Path:
+    def add_source(self, name: str, source: SourceSpec, *, scope: str = "project", file: Path | None = None, dry_run: bool = False) -> Change:
         """Add a source to a skillset; see :func:`add_source`."""
-        return add_source(name, source, scope=scope, file=file, cwd=self.cwd, home=self.home)
+        return add_source(name, source, scope=scope, file=file, dry_run=dry_run, cwd=self.cwd, home=self.home)
 
-    def remove_source(self, name: str, source: SourceSpec, *, scope: str = "project", file: Path | None = None) -> Path:
+    def remove_source(self, name: str, source: SourceSpec, *, scope: str = "project", file: Path | None = None, dry_run: bool = False) -> Change:
         """Remove a source from a skillset; see :func:`remove_source`."""
-        return remove_source(name, source, scope=scope, file=file, cwd=self.cwd, home=self.home)
+        return remove_source(name, source, scope=scope, file=file, dry_run=dry_run, cwd=self.cwd, home=self.home)
 
-    def add_include(self, name: str, included: str, *, scope: str = "project", file: Path | None = None) -> Path:
+    def add_include(self, name: str, included: str, *, scope: str = "project", file: Path | None = None, dry_run: bool = False) -> Change:
         """Include another skillset; see :func:`add_include`."""
-        return add_include(name, included, scope=scope, file=file, cwd=self.cwd, home=self.home)
+        return add_include(name, included, scope=scope, file=file, dry_run=dry_run, cwd=self.cwd, home=self.home)
 
-    def remove_include(self, name: str, included: str, *, scope: str = "project", file: Path | None = None) -> Path:
+    def remove_include(self, name: str, included: str, *, scope: str = "project", file: Path | None = None, dry_run: bool = False) -> Change:
         """Stop including a skillset; see :func:`remove_include`."""
-        return remove_include(name, included, scope=scope, file=file, cwd=self.cwd, home=self.home)
+        return remove_include(name, included, scope=scope, file=file, dry_run=dry_run, cwd=self.cwd, home=self.home)
 
 
 def source_spec(
@@ -153,10 +195,11 @@ def create_skillset(
     description: str = "",
     scope: str = "project",
     file: Path | None = None,
+    dry_run: bool = False,
     cwd: Path | None = None,
     home: Path | None = None,
-) -> Path:
-    """Append a new ``[skillsets.<name>]`` table; return the file written."""
+) -> Change:
+    """Append a new ``[skillsets.<name>]`` table; return the change (written unless ``dry_run``)."""
     _check_name(name)
     if not isinstance(sources, Sequence) or isinstance(sources, str):
         raise ConfigError(f"skillset {name!r}: 'sources' must be a list of sources")
@@ -189,8 +232,7 @@ def create_skillset(
         table["sources"] = [dict(entry) if isinstance(entry, Mapping) else entry for entry in sources]
     if children:
         table["include"] = children
-    _write_validated(path, _append_block(text, name, table), cwd=root, home=home_dir, before_ok=before_ok)
-    return path
+    return _finish_change(path, text, _append_block(text, name, table), cwd=root, home=home_dir, before_ok=before_ok, dry_run=dry_run)
 
 
 def edit_skillset(
@@ -200,9 +242,10 @@ def edit_skillset(
     description: str | None = None,
     scope: str = "project",
     file: Path | None = None,
+    dry_run: bool = False,
     cwd: Path | None = None,
     home: Path | None = None,
-) -> Path:
+) -> Change:
     """Set a skillset's ``title``/``description``; an empty string removes the key."""
     _check_name(name)
     if title is None and description is None:
@@ -220,9 +263,16 @@ def edit_skillset(
             table[key] = value
         else:
             table.pop(key, None)
-    _before_ok = _effective_state(root, home_dir)[1]
-    _write_validated(path, _replace_block(text, name, _render_table(name, table)), cwd=root, home=home_dir, before_ok=_before_ok)
-    return path
+    before_ok = _effective_state(root, home_dir)[1]
+    return _finish_change(
+        path,
+        text,
+        _replace_block(text, name, _render_table(name, table)),
+        cwd=root,
+        home=home_dir,
+        before_ok=before_ok,
+        dry_run=dry_run,
+    )
 
 
 def delete_skillset(
@@ -230,17 +280,17 @@ def delete_skillset(
     *,
     scope: str = "project",
     file: Path | None = None,
+    dry_run: bool = False,
     cwd: Path | None = None,
     home: Path | None = None,
-) -> Path:
+) -> Change:
     """Remove a skillset's table from its winning file; the file goes too when it empties."""
     _check_name(name)
     root, home_dir = _root(cwd), _home(home)
     path = target_file(scope=scope, file=file, cwd=root, home=home_dir, skillset=name)
     text, _data, _table = _load_table(path, name)
     before_ok = _effective_state(root, home_dir)[1]
-    _write_validated(path, _replace_block(text, name, None), cwd=root, home=home_dir, before_ok=before_ok)
-    return path
+    return _finish_change(path, text, _replace_block(text, name, None), cwd=root, home=home_dir, before_ok=before_ok, dry_run=dry_run)
 
 
 def add_source(
@@ -249,9 +299,10 @@ def add_source(
     *,
     scope: str = "project",
     file: Path | None = None,
+    dry_run: bool = False,
     cwd: Path | None = None,
     home: Path | None = None,
-) -> Path:
+) -> Change:
     """Append one source — a single skill, a directory, or a remote declaration — to a skillset."""
     _check_name(name)
     root, home_dir = _root(cwd), _home(home)
@@ -266,8 +317,15 @@ def add_source(
             raise ConfigError(f"skillset {name!r} already has source {parsed.locator!r}")
     entries.append(dict(source) if isinstance(source, Mapping) else source)
     table["sources"] = entries
-    _write_validated(path, _replace_block(text, name, _render_table(name, table)), cwd=root, home=home_dir, before_ok=before_ok)
-    return path
+    return _finish_change(
+        path,
+        text,
+        _replace_block(text, name, _render_table(name, table)),
+        cwd=root,
+        home=home_dir,
+        before_ok=before_ok,
+        dry_run=dry_run,
+    )
 
 
 def remove_source(
@@ -276,9 +334,10 @@ def remove_source(
     *,
     scope: str = "project",
     file: Path | None = None,
+    dry_run: bool = False,
     cwd: Path | None = None,
     home: Path | None = None,
-) -> Path:
+) -> Change:
     """Remove the source matching ``source`` (by locator, ref and options) from a skillset."""
     _check_name(name)
     root, home_dir = _root(cwd), _home(home)
@@ -299,8 +358,15 @@ def remove_source(
         table["sources"] = entries
     else:
         table.pop("sources", None)
-    _write_validated(path, _replace_block(text, name, _render_table(name, table)), cwd=root, home=home_dir, before_ok=before_ok)
-    return path
+    return _finish_change(
+        path,
+        text,
+        _replace_block(text, name, _render_table(name, table)),
+        cwd=root,
+        home=home_dir,
+        before_ok=before_ok,
+        dry_run=dry_run,
+    )
 
 
 def add_include(
@@ -309,9 +375,10 @@ def add_include(
     *,
     scope: str = "project",
     file: Path | None = None,
+    dry_run: bool = False,
     cwd: Path | None = None,
     home: Path | None = None,
-) -> Path:
+) -> Change:
     """Include another skillset in this one."""
     _check_name(name)
     _check_name(included)
@@ -331,8 +398,15 @@ def add_include(
         )
     children.append(included)
     table["include"] = children
-    _write_validated(path, _replace_block(text, name, _render_table(name, table)), cwd=root, home=home_dir, before_ok=before_ok)
-    return path
+    return _finish_change(
+        path,
+        text,
+        _replace_block(text, name, _render_table(name, table)),
+        cwd=root,
+        home=home_dir,
+        before_ok=before_ok,
+        dry_run=dry_run,
+    )
 
 
 def remove_include(
@@ -341,9 +415,10 @@ def remove_include(
     *,
     scope: str = "project",
     file: Path | None = None,
+    dry_run: bool = False,
     cwd: Path | None = None,
     home: Path | None = None,
-) -> Path:
+) -> Change:
     """Stop including a skillset in this one."""
     _check_name(name)
     _check_name(included)
@@ -360,8 +435,15 @@ def remove_include(
     else:
         table.pop("include", None)
     before_ok = _effective_state(root, home_dir)[1]
-    _write_validated(path, _replace_block(text, name, _render_table(name, table)), cwd=root, home=home_dir, before_ok=before_ok)
-    return path
+    return _finish_change(
+        path,
+        text,
+        _replace_block(text, name, _render_table(name, table)),
+        cwd=root,
+        home=home_dir,
+        before_ok=before_ok,
+        dry_run=dry_run,
+    )
 
 
 def target_file(
@@ -654,41 +736,89 @@ def _render_value(value: Any) -> str:
     raise ConfigError(f"cannot render TOML value {value!r}")
 
 
-def _write_validated(path: Path, new_text: str, *, cwd: Path, home: Path, before_ok: bool) -> None:
-    """Write ``new_text`` to ``path`` (unlinking it when empty), rolling back if invalid.
+def _finish_change(
+    path: Path,
+    before: str,
+    after: str,
+    *,
+    cwd: Path,
+    home: Path,
+    before_ok: bool,
+    dry_run: bool,
+) -> Change:
+    """Validate and (unless ``dry_run``) write one change, returning it."""
+    if dry_run:
+        _validate_candidate(path, after, cwd=cwd, home=home, before_ok=before_ok)
+    else:
+        _write_validated(path, after, cwd=cwd, home=home, before_ok=before_ok)
+    return Change(path=path, before=before, after=after)
 
-    Validation loads the merged discovered configuration plus the written
-    file, so includes that cross files are judged as they will be read. When
-    the configuration was already broken before the change, only the written
-    file's own TOML and top-level keys are judged — a pre-existing break
-    elsewhere must not veto an unrelated edit.
+
+def _write_validated(path: Path, new_text: str, *, cwd: Path, home: Path, before_ok: bool) -> None:
+    """Write ``new_text`` to ``path`` (unlinking it when empty), after validating the result.
+
+    Validation loads the merged discovered configuration with the candidate
+    text in ``path``'s place, so includes that cross files are judged as they
+    will be read. When the configuration was already broken before the change,
+    only the written file's own TOML and top-level keys are judged — a
+    pre-existing break elsewhere must not veto an unrelated edit.
     """
-    _parse_text(new_text, path)
-    original = _read(path) if path.is_file() else None
+    _validate_candidate(path, new_text, cwd=cwd, home=home, before_ok=before_ok)
     path.parent.mkdir(parents=True, exist_ok=True)
     if new_text:
         path.write_text(new_text, encoding="utf-8", newline="\n")
     elif path.is_file():
         path.unlink()
 
-    def rollback() -> None:
-        if original is None:
-            path.unlink(missing_ok=True)
-        else:
-            path.write_text(original, encoding="utf-8", newline="\n")
 
+def _validate_candidate(path: Path, new_text: str, *, cwd: Path, home: Path, before_ok: bool) -> None:
+    """Refuse a candidate text that would not load, without touching ``path``."""
+    _parse_text(new_text, path)
     if not before_ok:
         return
+    target = path.resolve()
     files = [candidate for candidate in declaration.scope_files(cwd, home) if candidate.is_file()]
-    if path.is_file() and all(candidate.resolve() != path.resolve() for candidate in files):
-        files.append(path)
-    if not files:
+    included = any(candidate.resolve() == target for candidate in files)
+    if not new_text and not included:
         return
+    created: list[Path] = []
+    temporary: Path | None = None
     try:
-        load_config(files)
-    except SkillsetsError as exc:
-        rollback()
-        raise ConfigError(f"{path}: resulting configuration is invalid — change rolled back: {exc}") from exc
+        if new_text:
+            temporary = _temporary_candidate(path, created)
+            temporary.write_text(new_text, encoding="utf-8", newline="\n")
+            if included:
+                files = [temporary if candidate.resolve() == target else candidate for candidate in files]
+            else:
+                files.append(temporary)
+        else:
+            files = [candidate for candidate in files if candidate.resolve() != target]
+        if not files:
+            return
+        try:
+            load_config(files)
+        except SkillsetsError as exc:
+            raise ConfigError(f"{path}: resulting configuration is invalid — change rolled back: {exc}") from exc
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        for directory in reversed(created):
+            directory.rmdir()
+
+
+def _temporary_candidate(path: Path, created: list[Path]) -> Path:
+    """An empty temp file beside ``path`` so relative sources resolve identically."""
+    missing: list[Path] = []
+    parent = path.parent
+    while not parent.exists() and parent != parent.parent:
+        missing.append(parent)
+        parent = parent.parent
+    for directory in reversed(missing):
+        directory.mkdir()
+        created.append(directory)
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".toml")
+    os.close(descriptor)
+    return Path(name)
 
 
 def _read(path: Path) -> str:

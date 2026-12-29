@@ -12,7 +12,7 @@ from typing import Any
 from config_hierarchy import HierarchyError, TableEntry, load
 
 from skillsets_mcp import declaration
-from skillsets_mcp.cache import source_dir
+from skillsets_mcp.cache import LockState, source_dir
 from skillsets_mcp.declaration import HIERARCHY
 from skillsets_mcp.errors import ConfigError
 from skillsets_mcp.sources import BUILTIN_BACKENDS, Backend, GitSource, SkillSource, parse_source, validate_backend
@@ -105,10 +105,11 @@ def load_configuration(
     cache_root: Path,
     cwd: Path | None = None,
     home: Path | None = None,
+    lock: LockState | None = None,
 ) -> Config:
     """Load local files and cached remote declaration sources into one configuration."""
     entries = config_entries(option, cwd=cwd, home=home)
-    return load_config(config_files(entries, cache_root))
+    return load_config(config_files(entries, cache_root, lock=lock))
 
 
 def config_entries(
@@ -153,19 +154,33 @@ def config_entries(
     return entries
 
 
-def config_files(entries: Sequence[Path | GitSource], cache_root: Path) -> list[Path]:
+def config_files(
+    entries: Sequence[Path | GitSource],
+    cache_root: Path,
+    *,
+    lock: LockState | None = None,
+) -> list[Path]:
     """Expand every remote declaration source from the cache; local files pass through."""
     files: list[Path] = []
     for entry in entries:
         if isinstance(entry, Path):
             files.append(entry)
         else:
-            files.extend(remote_config_files(entry, cache_root))
+            files.extend(remote_config_files(entry, cache_root, lock=lock))
     return files
 
 
-def remote_config_files(source: GitSource, cache_root: Path) -> tuple[Path, ...]:
+def remote_config_files(
+    source: GitSource,
+    cache_root: Path,
+    *,
+    lock: LockState | None = None,
+) -> tuple[Path, ...]:
     """The declaration files of one remote repository, read from the cache only."""
+    if lock is not None:
+        problem = lock.problem(source, cache_root)
+        if problem is not None:
+            raise ConfigError(f"source {source.locator!r} {problem}")
     target = source_dir(cache_root, source)
     if not (target / ".git").is_dir():
         raise ConfigError(f"source {source.locator!r} is not synced — run skillsets-mcp sync")

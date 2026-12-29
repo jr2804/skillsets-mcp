@@ -7,11 +7,12 @@ import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 from skillsets_mcp import declaration, manage
 from skillsets_mcp import install as installer
 from skillsets_mcp import validate as validator
-from skillsets_mcp.cache import resolve_cache, source_dir
+from skillsets_mcp.cache import LockState, is_locked, read_lock, resolve_cache, resolve_lock, source_dir
 from skillsets_mcp.catalog import (
     SourceReport,
     declaration_files,
@@ -36,14 +37,35 @@ def catalog(
     config: args.ConfigOption = None,
     cache: args.CacheOption = None,
     skillset: args.SkillsetOption = None,
+    lock: args.LockOption = None,
+    locked: args.LockedOption = False,
+    json_: args.JsonOption = False,
 ) -> None:
     """List the skills one skillset serves."""
     try:
         cache_root = resolve_cache(cache)
-        loaded = _bootstrap(config, cache_root, skillset)
-        resolution = resolve_skillset(loaded, cache_root, skillset)
+        lock_state = _lock_state(cache_root, lock, locked)
+        loaded = _bootstrap(config, cache_root, skillset, lock_state=lock_state)
+        resolution = resolve_skillset(loaded, cache_root, skillset, lock=lock_state)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
+    if json_:
+        origins = {skill.name: report.source.locator for report in resolution.sources for skill in report.skills}
+        payload = {
+            "skillset": resolution.skillset.name,
+            "title": resolution.skillset.title,
+            "description": resolution.skillset.description,
+            "skills": [
+                {
+                    "name": skill.name,
+                    "description": skill.description,
+                    "source": origins.get(skill.name),
+                }
+                for skill in resolution.skills
+            ],
+        }
+        print(json.dumps(payload, indent=2))
+        return
     _warn_shadowed(loaded)
     _report_skipped(resolution.sources)
     print(f"skillset {resolution.skillset.name} — {len(resolution.skills)} skills")
@@ -52,37 +74,82 @@ def catalog(
         print(f"  {skill.name:32} {first_line[:96]}")
 
 
-def check(*, config: args.ConfigOption = None, cache: args.CacheOption = None) -> None:
+def check(
+    *,
+    config: args.ConfigOption = None,
+    cache: args.CacheOption = None,
+    lock: args.LockOption = None,
+    locked: args.LockedOption = False,
+    json_: args.JsonOption = False,
+) -> None:
     """Resolve every skillset, reporting drift."""
     try:
         cache_root = resolve_cache(cache)
-        loaded = load_configuration(config, cache_root=cache_root)
+        lock_state = _lock_state(cache_root, lock, locked)
+        loaded = load_configuration(config, cache_root=cache_root, lock=lock_state)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
-    _warn_shadowed(loaded)
+    if not json_:
+        _warn_shadowed(loaded)
     problems: list[str] = []
-    print(f"{len(loaded.skillsets)} skillset(s) from {len(loaded.files)} file(s)")
+    rows: list[dict[str, object]] = []
+    by_name: dict[str, dict[str, object]] = {}
+    if not json_:
+        print(f"{len(loaded.skillsets)} skillset(s) from {len(loaded.files)} file(s)")
     reports: dict[str, list[SourceReport]] = {}
     failed: set[str] = set()
     for name in sorted(loaded.skillsets):
         skillset = loaded.skillsets[name]
+        row: dict[str, object] = {
+            "name": name,
+            "path": str(skillset.path),
+            "sources": [],
+            "skills": [],
+            "problems": [],
+        }
+        rows.append(row)
+        by_name[name] = row
         try:
-            own = resolve_sources(skillset, cache_root)
+            own = resolve_sources(skillset, cache_root, lock=lock_state)
         except SkillsetsError as exc:
             problems.append(str(exc))
+            cast_row_problems(row).append(str(exc))
             failed.add(name)
             continue
         reports[name] = own
-        print(f"skillset {name} (from {skillset.path}) — {len(own)} source(s)")
-        _report_sources(own)
+        source_rows = cast_source_rows(row)
         for report in own:
-            for skill in report.skills:
-                print(f"    {skill.name}")
+            source_rows.append(
+                {
+                    "locator": report.source.locator,
+                    "skills": [skill.name for skill in report.skills],
+                    "skipped": report.skipped,
+                }
+            )
+        if not json_:
+            print(f"skillset {name} (from {skillset.path}) — {len(own)} source(s)")
+            _report_sources(own)
+            for report in own:
+                for skill in report.skills:
+                    print(f"    {skill.name}")
     for name in sorted(loaded.skillsets):
-        _check_skillset(loaded, name, reports=reports, failed=failed, problems=problems)
+        row = by_name[name]
+        skills = _check_skillset(loaded, name, reports=reports, failed=failed, problems=problems, row=row, quiet=json_)
+        if skills is not None:
+            cast_row_skills(row).extend(skills)
+    if json_:
+        payload = {
+            "ok": not problems,
+            "config_files": [str(path) for path in loaded.files],
+            "shadowed": [{"name": item.name, "path": str(item.path)} for item in loaded.shadowed],
+            "skillsets": rows,
+            "problems": list(dict.fromkeys(problems)),
+        }
+        print(json.dumps(payload, indent=2))
     if problems:
-        for problem in dict.fromkeys(problems):
-            print(f"error: {problem}", file=sys.stderr)
+        if not json_:
+            for problem in dict.fromkeys(problems):
+                print(f"error: {problem}", file=sys.stderr)
         raise SystemExit(1)
 
 
@@ -90,6 +157,7 @@ def validate(
     *,
     config: args.ConfigOption = None,
     skillset: args.ValidateSkillsetOption = None,
+    json_: args.JsonOption = False,
 ) -> None:
     """Check the declaration alone: no cache, no network.
 
@@ -104,13 +172,42 @@ def validate(
         names = [loaded.select(skillset).name] if skillset is not None else sorted(loaded.skillsets)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
-    _warn_shadowed(loaded)
+    if not json_:
+        _warn_shadowed(loaded)
     report = validator.validate(
         loaded,
         names,
         root=validator.repository_root(Path.cwd()),
         home=Path.home(),
     )
+    if json_:
+        payload = {
+            "ok": report.ok,
+            "config_files": [str(path) for path in loaded.files],
+            "shadowed": [{"name": item.name, "path": str(item.path)} for item in loaded.shadowed],
+            "skillsets": [
+                {
+                    "name": name,
+                    "path": str(loaded.skillsets[name].path),
+                    "sources": [
+                        {
+                            "locator": source.source.locator,
+                            "skills": [skill.name for skill in source.skills],
+                            "skipped": source.skipped,
+                        }
+                        for source in report.reports.get(name, ())
+                    ],
+                }
+                for name in validator.members(loaded, names)
+            ],
+            "counts": dict(report.counts),
+            "partial": sorted(report.partial),
+            "findings": [{"skillset": finding.skillset, "message": finding.message} for finding in report.findings],
+        }
+        print(json.dumps(payload, indent=2))
+        if report.findings:
+            raise SystemExit(1)
+        return
     print(f"{len(names)} skillset(s) from {len(loaded.files)} file(s)")
     for name in validator.members(loaded, names):
         declared = loaded.skillsets[name]
@@ -146,6 +243,7 @@ def create_skillset(
     kind: args.SourceKindOption = "skills",
     select: args.SelectOption = None,
     exclude: args.ExcludeOption = None,
+    dry_run: args.DryRunOption = False,
 ) -> None:
     """Create a skillset in the project (default) or user/global scope.
 
@@ -167,7 +265,7 @@ def create_skillset(
         for entry in source or ()
     ]
     try:
-        path = manage.Manager().create_skillset(
+        change = manage.Manager().create_skillset(
             skillset,
             sources=sources,
             include=include or (),
@@ -175,11 +273,18 @@ def create_skillset(
             description=description or "",
             scope=scope,
             file=file,
+            dry_run=dry_run,
         )
     except SkillsetsError as exc:
         raise _fail(exc) from exc
-    print(f"created skillset {skillset!r} in {path}")
-    print(f"serve it with: skillsets-mcp serve --skillset {skillset}")
+    _show_change(
+        change,
+        done=f"created skillset {skillset!r} in {change.path}",
+        would=f"would create skillset {skillset!r} in {change.path}",
+        dry_run=dry_run,
+    )
+    if not dry_run:
+        print(f"serve it with: skillsets-mcp serve --skillset {skillset}")
 
 
 def edit_skillset(
@@ -189,13 +294,19 @@ def edit_skillset(
     description: args.DescriptionOption = None,
     scope: args.ScopeOption = "project",
     file: args.FileOption = None,
+    dry_run: args.DryRunOption = False,
 ) -> None:
     """Set a skillset's title and/or description; an empty string removes the key."""
     try:
-        path = manage.Manager().edit_skillset(skillset, title=title, description=description, scope=scope, file=file)
+        change = manage.Manager().edit_skillset(skillset, title=title, description=description, scope=scope, file=file, dry_run=dry_run)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
-    print(f"updated skillset {skillset!r} in {path}")
+    _show_change(
+        change,
+        done=f"updated skillset {skillset!r} in {change.path}",
+        would=f"would update skillset {skillset!r} in {change.path}",
+        dry_run=dry_run,
+    )
 
 
 def delete_skillset(
@@ -203,13 +314,19 @@ def delete_skillset(
     *,
     scope: args.ScopeOption = "project",
     file: args.FileOption = None,
+    dry_run: args.DryRunOption = False,
 ) -> None:
     """Delete a skillset's table from the file that defines it."""
     try:
-        path = manage.Manager().delete_skillset(skillset, scope=scope, file=file)
+        change = manage.Manager().delete_skillset(skillset, scope=scope, file=file, dry_run=dry_run)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
-    print(f"deleted skillset {skillset!r} from {path}")
+    _show_change(
+        change,
+        done=f"deleted skillset {skillset!r} from {change.path}",
+        would=f"would delete skillset {skillset!r} from {change.path}",
+        dry_run=dry_run,
+    )
 
 
 def add_source(
@@ -223,18 +340,25 @@ def add_source(
     kind: args.SourceKindOption = "skills",
     select: args.SelectOption = None,
     exclude: args.ExcludeOption = None,
+    dry_run: args.DryRunOption = False,
 ) -> None:
     """Add one source — a single skill, a directory, or a remote declaration — to a skillset."""
     try:
-        path = manage.Manager().add_source(
+        change = manage.Manager().add_source(
             skillset,
             manage.source_spec(source, ref=ref, optional=optional, kind=kind, select=select or (), exclude=exclude or ()),
             scope=scope,
             file=file,
+            dry_run=dry_run,
         )
     except SkillsetsError as exc:
         raise _fail(exc) from exc
-    print(f"updated skillset {skillset!r} in {path}")
+    _show_change(
+        change,
+        done=f"updated skillset {skillset!r} in {change.path}",
+        would=f"would update skillset {skillset!r} in {change.path}",
+        dry_run=dry_run,
+    )
 
 
 def remove_source(
@@ -248,18 +372,25 @@ def remove_source(
     kind: args.SourceKindOption = "skills",
     select: args.SelectOption = None,
     exclude: args.ExcludeOption = None,
+    dry_run: args.DryRunOption = False,
 ) -> None:
     """Remove a source from a skillset, matched by locator, ref and options."""
     try:
-        path = manage.Manager().remove_source(
+        change = manage.Manager().remove_source(
             skillset,
             manage.source_spec(source, ref=ref, optional=optional, kind=kind, select=select or (), exclude=exclude or ()),
             scope=scope,
             file=file,
+            dry_run=dry_run,
         )
     except SkillsetsError as exc:
         raise _fail(exc) from exc
-    print(f"updated skillset {skillset!r} in {path}")
+    _show_change(
+        change,
+        done=f"updated skillset {skillset!r} in {change.path}",
+        would=f"would update skillset {skillset!r} in {change.path}",
+        dry_run=dry_run,
+    )
 
 
 def add_include(
@@ -268,13 +399,19 @@ def add_include(
     *,
     scope: args.ScopeOption = "project",
     file: args.FileOption = None,
+    dry_run: args.DryRunOption = False,
 ) -> None:
     """Include another skillset in this one."""
     try:
-        path = manage.Manager().add_include(skillset, included, scope=scope, file=file)
+        change = manage.Manager().add_include(skillset, included, scope=scope, file=file, dry_run=dry_run)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
-    print(f"updated skillset {skillset!r} in {path}")
+    _show_change(
+        change,
+        done=f"updated skillset {skillset!r} in {change.path}",
+        would=f"would update skillset {skillset!r} in {change.path}",
+        dry_run=dry_run,
+    )
 
 
 def remove_include(
@@ -283,13 +420,30 @@ def remove_include(
     *,
     scope: args.ScopeOption = "project",
     file: args.FileOption = None,
+    dry_run: args.DryRunOption = False,
 ) -> None:
     """Stop including a skillset in this one."""
     try:
-        path = manage.Manager().remove_include(skillset, included, scope=scope, file=file)
+        change = manage.Manager().remove_include(skillset, included, scope=scope, file=file, dry_run=dry_run)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
-    print(f"updated skillset {skillset!r} in {path}")
+    _show_change(
+        change,
+        done=f"updated skillset {skillset!r} in {change.path}",
+        would=f"would update skillset {skillset!r} in {change.path}",
+        dry_run=dry_run,
+    )
+
+
+def _show_change(change: manage.Change, *, done: str, would: str, dry_run: bool) -> None:
+    """Print the outcome, or for a dry run the one-line summary and unified diff."""
+    if dry_run:
+        print(would)
+        diff = change.diff()
+        if diff:
+            print(diff, end="")
+        return
+    print(done)
 
 
 def _check_skillset(
@@ -299,24 +453,45 @@ def _check_skillset(
     reports: dict[str, list[SourceReport]],
     failed: set[str],
     problems: list[str],
-) -> None:
+    row: dict[str, object],
+    quiet: bool,
+) -> list[str] | None:
     """Merge the closure of one skillset; every included skillset contributes once."""
     if name in failed:
-        return
+        return None
     expanded = expand_skillsets(loaded.skillsets, [name])
     broken = [item.name for item in expanded if item.name in failed]
     if broken:
-        problems.append(f"skillset {name!r} cannot be resolved: {', '.join(broken)} failed")
-        return
+        problem = f"skillset {name!r} cannot be resolved: {', '.join(broken)} failed"
+        problems.append(problem)
+        cast_row_problems(row).append(problem)
+        return None
     try:
         skills = merge_reports([report for item in expanded for report in reports[item.name]])
     except SkillsetsError as exc:
         problems.append(str(exc))
-        return
+        cast_row_problems(row).append(str(exc))
+        return None
     if not skills:
-        problems.append(f"skillset {name!r} resolved to 0 skills")
-    else:
+        problem = f"skillset {name!r} resolved to 0 skills"
+        problems.append(problem)
+        cast_row_problems(row).append(problem)
+        return None
+    if not quiet:
         print(f"skillset {name} — {len(skills)} skills")
+    return list(skills)
+
+
+def cast_source_rows(row: dict[str, object]) -> list[dict[str, object]]:
+    return cast(list[dict[str, object]], row["sources"])
+
+
+def cast_row_problems(row: dict[str, object]) -> list[str]:
+    return cast(list[str], row["problems"])
+
+
+def cast_row_skills(row: dict[str, object]) -> list[str]:
+    return cast(list[str], row["skills"])
 
 
 def _report_sources(reports: list[SourceReport]) -> None:
@@ -327,19 +502,45 @@ def _report_sources(reports: list[SourceReport]) -> None:
             print(f"  {report.source.locator}: {len(report.skills)} skills")
 
 
-def sync(*, config: args.ConfigOption = None, cache: args.CacheOption = None) -> None:
+def sync(
+    *,
+    config: args.ConfigOption = None,
+    cache: args.CacheOption = None,
+    lock: args.LockOption = None,
+    locked: args.LockedOption = False,
+    frozen: args.FrozenOption = False,
+    json_: args.JsonOption = False,
+) -> None:
     """Clone or update every git source of the configuration."""
     try:
         cache_root = resolve_cache(cache)
+        lock_path = resolve_lock(cache_root, lock)
+        required = is_locked(locked)
         entries = config_entries(config)
         remote = [entry for entry in entries if isinstance(entry, GitSource)]
-        for source in remote:
-            materialise(source, source_dir(cache_root, source))
-        loaded = load_config(config_files(entries, cache_root))
-        sources = _configuration_sources(loaded, cache_root)
-        result = sync_sources([*remote, *sources], cache_root)
+        if frozen or required:
+            if not lock_path.exists():
+                raise ConfigError(f"lock file {lock_path} does not exist — run skillsets-mcp sync")
+            lock_state: LockState | None = LockState(entries=read_lock(cache_root, path=lock_path), locked=True, path=lock_path)
+            if remote:
+                sync_sources(remote, cache_root, lock_path=lock_path, frozen=frozen, locked=required)
+        else:
+            lock_state = None
+            for source in remote:
+                materialise(source, source_dir(cache_root, source))
+        loaded = load_config(config_files(entries, cache_root, lock=lock_state))
+        sources = _configuration_sources(loaded, cache_root, lock_path=lock_path, frozen=frozen, locked=required)
+        result = sync_sources([*remote, *sources], cache_root, lock_path=lock_path, frozen=frozen, locked=required)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
+    if json_:
+        payload = {
+            "commits": dict(result.commits),
+            "skipped": [{"locator": locator, "reason": reason} for locator, reason in result.skipped],
+            "lock": str(result.lock) if result.lock is not None else None,
+        }
+        print(json.dumps(payload, indent=2))
+        return
     for locator, commit in result.commits.items():
         print(f"synced {locator} at {commit[:12]}")
     for locator, reason in result.skipped:
@@ -350,7 +551,15 @@ def sync(*, config: args.ConfigOption = None, cache: args.CacheOption = None) ->
         print("nothing to sync — only local sources")
 
 
-def _configuration_sources(loaded: Config, cache_root: Path) -> list[SkillSource]:
+def _configuration_sources(
+    loaded: Config,
+    cache_root: Path,
+    *,
+    lock_path: Path | None = None,
+    frozen: bool = False,
+    locked: bool = False,
+    lock_state: LockState | None = None,
+) -> list[SkillSource]:
     """Every source reachable from the configuration, descending into remote skillsets."""
     collected: list[SkillSource] = []
     queue: list[tuple[Path | None, SkillSource]] = [(skillset.base, source) for skillset in loaded.skillsets.values() for source in skillset.sources]
@@ -365,12 +574,24 @@ def _configuration_sources(loaded: Config, cache_root: Path) -> list[SkillSource
             continue
         seen.add(key)
         if isinstance(source, GitSource):
-            try:
-                materialise(source, source_dir(cache_root, source))
-            except SyncError:
-                if source.optional:
+            if locked:
+                state = lock_state or _lock_state(cache_root, lock_path, True)
+                problem = state.problem(source, cache_root)
+                if problem is not None:
+                    if source.optional:
+                        continue
+                    raise SyncError(f"source {source.locator!r} {problem}")
+            elif frozen:
+                result = sync_sources([source], cache_root, lock_path=lock_path, frozen=True)
+                if source.locator not in result.commits:
                     continue
-                raise
+            else:
+                try:
+                    materialise(source, source_dir(cache_root, source))
+                except SyncError:
+                    if source.optional:
+                        continue
+                    raise
         files = declaration_files(source, cache_root, base=base)
         if not files:
             if source.optional:
@@ -533,6 +754,8 @@ def serve(
     config: args.ConfigOption = None,
     cache: args.CacheOption = None,
     skillset: args.SkillsetOption = None,
+    lock: args.LockOption = None,
+    locked: args.LockedOption = False,
     transport: args.Transport = "stdio",
     host: args.Host = "127.0.0.1",
     port: args.Port = 8000,
@@ -540,8 +763,9 @@ def serve(
     """Serve one skillset over stdio or http."""
     try:
         cache_root = resolve_cache(cache)
-        loaded = _bootstrap(config, cache_root, skillset)
-        resolution = resolve_skillset(loaded, cache_root, skillset)
+        lock_state = _lock_state(cache_root, lock, locked)
+        loaded = _bootstrap(config, cache_root, skillset, lock_state=lock_state)
+        resolution = resolve_skillset(loaded, cache_root, skillset, lock=lock_state)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     _warn_shadowed(loaded)
@@ -551,7 +775,14 @@ def serve(
         resolution.skillset,
         resolution.skills,
         manager=manage.Manager(),
-        reload=lambda: list(resolve_skillset(_bootstrap(config, cache_root, served), cache_root, served).skills),
+        reload=lambda: list(
+            resolve_skillset(
+                _bootstrap(config, cache_root, served, lock_state=lock_state),
+                cache_root,
+                served,
+                lock=lock_state,
+            ).skills
+        ),
     )
     print(f"serving {len(resolution.skills)} skills for skillset {resolution.skillset.name} over {transport}", file=sys.stderr)
     if transport == "stdio":
@@ -560,7 +791,24 @@ def serve(
         mcp.run(transport="http", host=host, port=port)
 
 
-def _bootstrap(config: args.ConfigOption, cache_root: Path, skillset: str | None) -> Config:
+def _lock_state(cache_root: Path, lock: Path | None, locked: bool) -> LockState:
+    """Read the selected lock file; locked mode or an explicit ``--lock`` requires it to exist."""
+    path = resolve_lock(cache_root, lock)
+    required = is_locked(locked)
+    if not path.exists():
+        if required or lock is not None:
+            raise ConfigError(f"lock file {path} does not exist — run skillsets-mcp sync")
+        return LockState(entries={}, locked=False, path=path)
+    return LockState(entries=read_lock(cache_root, path=path), locked=required, path=path)
+
+
+def _bootstrap(
+    config: args.ConfigOption,
+    cache_root: Path,
+    skillset: str | None,
+    *,
+    lock_state: LockState | None = None,
+) -> Config:
     """Load the configuration, cloning the checkouts the chosen skillset needs and the cache lacks.
 
     ``serve`` and ``catalog`` are the entry points a host starts first, so an empty
@@ -572,21 +820,28 @@ def _bootstrap(config: args.ConfigOption, cache_root: Path, skillset: str | None
     entries = config_entries(config)
     for entry in entries:
         if isinstance(entry, GitSource):
-            ensure_cached(entry, source_dir(cache_root, entry))
-    loaded = load_config(config_files(entries, cache_root))
-    _ensure_closure(loaded, cache_root, skillset)
+            ensure_cached(entry, source_dir(cache_root, entry), lock_state=lock_state)
+    loaded = load_config(config_files(entries, cache_root, lock=lock_state))
+    _ensure_closure(loaded, cache_root, skillset, lock_state=lock_state)
     return loaded
 
 
-def _ensure_closure(loaded: Config, cache_root: Path, skillset: str | None) -> None:
+def _ensure_closure(loaded: Config, cache_root: Path, skillset: str | None, *, lock_state: LockState | None = None) -> None:
     """Clone every repository the chosen skillset reads that the cache does not hold."""
     name = loaded.select(skillset).name
     for item in expand_skillsets(loaded.skillsets, [name]):
         for source in item.sources:
-            _ensure_source(item, source, cache_root, stack=())
+            _ensure_source(item, source, cache_root, stack=(), lock_state=lock_state)
 
 
-def _ensure_source(skillset: Skillset, source: SkillSource, cache_root: Path, *, stack: tuple[str, ...]) -> None:
+def _ensure_source(
+    skillset: Skillset,
+    source: SkillSource,
+    cache_root: Path,
+    *,
+    stack: tuple[str, ...],
+    lock_state: LockState | None = None,
+) -> None:
     """Clone ``source`` when it is missing, then descend into a remote declaration it names.
 
     A declaration that cannot be read — circular, broken, or naming no skillset —
@@ -594,7 +849,9 @@ def _ensure_source(skillset: Skillset, source: SkillSource, cache_root: Path, *,
     only fills the cache so there is something to read.
     """
     if isinstance(source, GitSource):
-        ensure_cached(source, source_dir(cache_root, source))
+        if lock_state is not None and lock_state.problem(source, cache_root) is not None:
+            return
+        ensure_cached(source, source_dir(cache_root, source), lock_state=lock_state)
     if source.kind != "skillsets" or source.locator in stack:
         return
     files = declaration_files(source, cache_root, base=skillset.base)
@@ -607,7 +864,7 @@ def _ensure_source(skillset: Skillset, source: SkillSource, cache_root: Path, *,
     selected = [name for name in sorted(remote.skillsets) if is_selected(name, source.select, source.exclude)]
     for item in expand_skillsets(remote.skillsets, selected):
         for nested in item.sources:
-            _ensure_source(item, nested, cache_root, stack=(*stack, source.locator))
+            _ensure_source(item, nested, cache_root, stack=(*stack, source.locator), lock_state=lock_state)
 
 
 def _needs_sync(config: Config, names: Sequence[str], *, cache_root: Path) -> bool:

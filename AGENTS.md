@@ -137,19 +137,23 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    git source only when its checkout is missing from `SKILLSETS_CACHE` — `serve` is
    what a host launches, so a fresh machine needs no manual `sync` — and never fetch
    or update an existing checkout, so a synced machine starts offline. `sync` is the
-   only command that updates checkouts and records their commits in
-   `skills.lock.toml`; it also materialises remote declarations (including nested
-   `kind = "skillsets"` sources) through dulwich, no git executable. `check` reads the
-   cache only; `install` only writes a configuration file. Both MCP surfaces stay
-   complete: everything reachable through the skills extension is reachable through
-   `read_skill`.
+   only command that updates checkouts and records their commits and content digests
+   in `skills.lock.toml`; `serve`, `catalog` and `check` verify cached checkouts
+   against that lock when it exists, and `--locked`/`SKILLSETS_LOCKED=1` requires an
+   entry for every strict git source (no auto-clone) while `sync --frozen` checks out
+   pinned commits without moving them. `sync` also materialises remote declarations
+   (including nested `kind = "skillsets"` sources) through dulwich, no git executable.
+   `check` reads the cache only; `install` only writes a configuration file. Both MCP
+   surfaces stay complete: everything reachable through the skills extension is
+   reachable through `read_skill`.
 6. **Only `server.py` builds the server.** `catalog.py` may use the FastMCP `Skill`
    model but must not import the server, so the catalog stays testable without one;
    `config.py` is plain policy and imports neither.
 7. **The CLI surface is a contract.** Commands `serve`, `catalog`, `check`,
    `validate` (alias `validate-skillsets`), `sync`, `install`, their option spellings, the discovery order above, `--skillset`,
    `--to`/`--pin`/`--ref`/`--list`/`--json`/`--force`/`--namespace` for `install`, `--config`/
-   `SKILLSETS_CONFIG`, `--cache`/`SKILLSETS_CACHE`, and exit code 1 on any error stay
+   `SKILLSETS_CONFIG`, `--cache`/`SKILLSETS_CACHE`, `--lock`/`SKILLSETS_LOCK`,
+   `--locked`/`SKILLSETS_LOCKED`, `sync --frozen`, and exit code 1 on any error stay
    stable unless the change is deliberate. `--config`/`SKILLSETS_CONFIG` accept files,
    directories or remote declaration sources (`gh:…`, URLs). Source table keys are
    `path`, `ref`, `optional`, `kind`, `select`, `exclude`. Bare invocation prints help

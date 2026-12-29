@@ -16,7 +16,7 @@ import pytest
 from skillsets_mcp import __version__
 from skillsets_mcp import install as installer
 from skillsets_mcp import sync as sync_module
-from skillsets_mcp.cache import source_dir
+from skillsets_mcp.cache import LockEntry, source_dir, write_lock
 from skillsets_mcp.cli import commands
 from skillsets_mcp.cli.app import app, main
 from skillsets_mcp.config import load_config
@@ -201,7 +201,7 @@ def test_serve_clones_a_missing_source_on_first_run(
     path = write(tmp_path / "conf.toml", '[skillsets.test]\nsources = ["gh:acme/lib/skills"]\n')
     cloned: list[str] = []
 
-    def fake_ensure(source: GitSource, target: Path) -> None:
+    def fake_ensure(source: GitSource, target: Path, **_kwargs: object) -> None:
         cloned.append(source.locator)
         (target / ".git").mkdir(parents=True)
         write(target / "skills" / "fresh" / "SKILL.md", "---\nname: fresh\ndescription: A fresh skill.\n---\n")
@@ -218,7 +218,7 @@ def test_catalog_clones_a_missing_source_on_first_run(tmp_path: Path, monkeypatc
     path = write(tmp_path / "conf.toml", '[skillsets.test]\nsources = ["gh:acme/lib/skills"]\n')
     cloned: list[str] = []
 
-    def fake_ensure(source: GitSource, target: Path) -> None:
+    def fake_ensure(source: GitSource, target: Path, **_kwargs: object) -> None:
         cloned.append(source.locator)
         (target / ".git").mkdir(parents=True)
         write(target / "skills" / "fresh" / "SKILL.md", "---\nname: fresh\ndescription: A fresh skill.\n---\n")
@@ -257,7 +257,7 @@ def test_serve_bootstraps_a_remote_configuration_source(
     cache = tmp_path / "cache"
     cloned: list[str] = []
 
-    def fake_ensure(source: GitSource, target: Path) -> None:
+    def fake_ensure(source: GitSource, target: Path, **_kwargs: object) -> None:
         cloned.append(source.locator)
         (target / ".git").mkdir(parents=True)
         if source.locator == "gh:acme/lib":
@@ -282,7 +282,7 @@ def test_serve_clones_the_sources_of_a_remote_declaration(
     )
     cloned: list[str] = []
 
-    def fake_ensure(source: GitSource, target: Path) -> None:
+    def fake_ensure(source: GitSource, target: Path, **_kwargs: object) -> None:
         cloned.append(source.locator)
         (target / ".git").mkdir(parents=True)
         if source.locator == "gh:acme/lib":
@@ -309,7 +309,7 @@ def test_serve_leaves_a_circular_remote_declaration_to_the_resolver(
         '[skillsets.test]\nsources = [{ path = "gh:acme/loop", kind = "skillsets" }]\n',
     )
 
-    def fake_ensure(source: GitSource, target: Path) -> None:
+    def fake_ensure(source: GitSource, target: Path, **_kwargs: object) -> None:
         (target / ".git").mkdir(parents=True, exist_ok=True)
         write(target / "skillsets.toml", '[skillsets.leaf]\nsources = [{ path = "gh:acme/loop", kind = "skillsets" }]\n')
 
@@ -325,7 +325,7 @@ def test_serve_leaves_a_missing_remote_declaration_to_the_resolver(tmp_path: Pat
         '[skillsets.test]\nsources = [{ path = "gh:acme/empty", kind = "skillsets" }]\n',
     )
 
-    def fake_ensure(source: GitSource, target: Path) -> None:
+    def fake_ensure(source: GitSource, target: Path, **_kwargs: object) -> None:
         (target / ".git").mkdir(parents=True)
 
     monkeypatch.setattr(commands, "ensure_cached", fake_ensure)
@@ -340,7 +340,7 @@ def test_serve_leaves_a_broken_remote_declaration_to_the_resolver(tmp_path: Path
         '[skillsets.test]\nsources = [{ path = "gh:acme/broken", kind = "skillsets" }]\n',
     )
 
-    def fake_ensure(source: GitSource, target: Path) -> None:
+    def fake_ensure(source: GitSource, target: Path, **_kwargs: object) -> None:
         (target / ".git").mkdir(parents=True)
         write(target / "skillsets.toml", '[skillsets.leaf]\nsources = ["./skills"]\nunknown = true\n')
 
@@ -663,7 +663,7 @@ def test_sync_prints_the_resolved_commits(tmp_path: Path, skills_root: Path, mon
     path = write(tmp_path / "conf.toml", config_text(skills_root))
     lock = tmp_path / "skills.lock.toml"
 
-    def fake_sync(sources: Iterable[SkillSource], cache_root: Path) -> SyncResult:
+    def fake_sync(sources: Iterable[SkillSource], cache_root: Path, **_kwargs: object) -> SyncResult:
         assert list(sources)
         return SyncResult(
             commits={"owner/repo": "abcdef1234567890"},
@@ -706,7 +706,7 @@ def test_sync_materialises_remote_declarations_and_nested_skillsets(
             )
         return "abc123"
 
-    def fake_sync(sources: Iterable[SkillSource], cache_root: Path) -> SyncResult:
+    def fake_sync(sources: Iterable[SkillSource], cache_root: Path, **_kwargs: object) -> SyncResult:
         assert cache_root == cache
         assert [source.locator for source in sources] == [
             "gh:acme/lib",
@@ -739,7 +739,7 @@ def test_sync_skips_an_optional_skillset_source_failure(
         raise SyncError("offline")
 
     monkeypatch.setattr(commands, "materialise", fail)
-    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root: SyncResult(commits={}, skipped=(), lock=None))
+    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root, **_kwargs: SyncResult(commits={}, skipped=(), lock=None))
     run("sync", "--config", str(local), "--cache", str(cache))
     assert "nothing to sync — only local sources" in capsys.readouterr().out
 
@@ -772,7 +772,7 @@ def test_sync_fails_for_a_strict_skillset_source_or_a_missing_declaration(
         tmp_path / "optional.toml",
         '[skillsets.top]\nsources = [{ path = "./empty", kind = "skillsets", optional = true }]\n',
     )
-    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root: SyncResult(commits={}, skipped=(), lock=None))
+    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root, **_kwargs: SyncResult(commits={}, skipped=(), lock=None))
     run("sync", "--config", str(optional), "--cache", str(cache))
     assert "nothing to sync — only local sources" in capsys.readouterr().out
 
@@ -780,7 +780,7 @@ def test_sync_fails_for_a_strict_skillset_source_or_a_missing_declaration(
 def test_sync_reports_a_failure(tmp_path: Path, skills_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     path = write(tmp_path / "conf.toml", config_text(skills_root))
 
-    def fail(sources: Iterable[SkillSource], cache_root: Path) -> SyncResult:
+    def fail(sources: Iterable[SkillSource], cache_root: Path, **_kwargs: object) -> SyncResult:
         raise SyncError("git is not installed")
 
     monkeypatch.setattr(commands, "sync_sources", fail)
@@ -813,7 +813,7 @@ def test_sync_reads_remote_declarations_and_nested_skillsets(
 
     seen: list[str] = []
 
-    def fake_sync(sources: Iterable[SkillSource], cache_root: Path) -> SyncResult:
+    def fake_sync(sources: Iterable[SkillSource], cache_root: Path, **_kwargs: object) -> SyncResult:
         seen.extend(source.locator for source in sources)
         return SyncResult(commits={"gh:acme/lib": "a" * 40}, skipped=(), lock=None)
 
@@ -839,7 +839,7 @@ def test_sync_optional_remote_skillset_failure_is_skipped(
         raise SyncError("offline")
 
     monkeypatch.setattr(commands, "materialise", fail)
-    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root: SyncResult(commits={}, skipped=(), lock=None))
+    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root, **_kwargs: SyncResult(commits={}, skipped=(), lock=None))
     run("sync", "--config", str(path), "--cache", str(tmp_path / "cache"))
     assert "error:" not in capsys.readouterr().err
 
@@ -881,7 +881,7 @@ def test_sync_remote_skillset_without_declaration(
         return "0" * 40
 
     monkeypatch.setattr(commands, "materialise", empty)
-    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root: SyncResult(commits={}, skipped=(), lock=None))
+    monkeypatch.setattr(commands, "sync_sources", lambda sources, cache_root, **_kwargs: SyncResult(commits={}, skipped=(), lock=None))
     if optional:
         run("sync", "--config", str(path), "--cache", str(tmp_path / "cache"))
         assert "error:" not in capsys.readouterr().err
@@ -1367,10 +1367,117 @@ def test_manage_verbs_refuse(tmp_path: Path, make_skill: WRITE, monkeypatch: pyt
     assert "does not include" in capsys.readouterr().err
 
 
-def run_fail(*tokens: str) -> None:
+def test_manage_dry_run_previews_every_verb(tmp_path: Path, make_skill: WRITE, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    make_skill("one")
+    make_skill("two")
+    monkeypatch.chdir(tmp_path)
+    run("create-skillset", "base", "--source", "./one")
+    run("create-skillset", "other", "--source", "./two")
+    run("create-skillset", "demo", "--source", "./two")
+    run("add-include", "demo", "base")
+    capsys.readouterr()
+    declared = tmp_path / "skillsets.local.toml"
+    before = declared.read_text(encoding="utf-8")
+
+    cases = [
+        (("create-skillset", "extra", "--source", "./two"), "would create skillset 'extra' in"),
+        (("edit-skillset", "base", "--description", "Preview"), "would update skillset 'base' in"),
+        (("delete-skillset", "demo"), "would delete skillset 'demo' from"),
+        (("add-source", "base", "./two"), "would update skillset 'base' in"),
+        (("remove-source", "demo", "./two"), "would update skillset 'demo' in"),
+        (("add-include", "base", "other"), "would update skillset 'base' in"),
+        (("remove-include", "demo", "base"), "would update skillset 'demo' in"),
+    ]
+    for tokens, expected in cases:
+        run(*tokens, "--dry-run")
+        out = capsys.readouterr()
+        assert out.err == ""
+        assert expected in out.out
+        assert "--- " in out.out
+        assert "+++ " in out.out
+        assert "serve it with" not in out.out
+        assert declared.read_text(encoding="utf-8") == before
+
+    run("edit-skillset", "base", "--description", "", "--dry-run")
+    out = capsys.readouterr()
+    assert "would update skillset 'base' in" in out.out
+    assert "--- " not in out.out
+    assert declared.read_text(encoding="utf-8") == before
+
+
+def test_json_outputs_for_read_only_commands(tmp_path: Path, make_skill: WRITE, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    make_skill("one", description="One skill.")
+    config = write(
+        tmp_path / "conf.toml",
+        '[skillsets.test]\ntitle = "Test"\ndescription = "A test."\nsources = ["./one"]\n',
+    )
+    run("catalog", "--config", str(config), "--json")
+    catalog = json.loads(capsys.readouterr().out)
+    assert catalog["skillset"] == "test"
+    assert catalog["title"] == "Test"
+    assert catalog["description"] == "A test."
+    assert [(skill["name"], skill["description"], skill["source"]) for skill in catalog["skills"]] == [("one", "One skill.", "./one")]
+
+    run("check", "--config", str(config), "--json")
+    checked = json.loads(capsys.readouterr().out)
+    assert checked["ok"] is True
+    assert checked["config_files"] == [str(config)]
+    assert checked["shadowed"] == []
+    assert checked["problems"] == []
+    row = checked["skillsets"][0]
+    assert row["name"] == "test"
+    assert row["path"] == str(config)
+    assert row["skills"] == ["one"]
+    assert row["problems"] == []
+    assert row["sources"] == [{"locator": "./one", "skills": ["one"], "skipped": None}]
+
+    run("validate", "--config", str(config), "--json")
+    validated = json.loads(capsys.readouterr().out)
+    assert validated["ok"] is True
+    assert validated["config_files"] == [str(config)]
+    assert validated["shadowed"] == []
+    assert validated["counts"] == {"test": 1}
+    assert validated["partial"] == []
+    assert validated["findings"] == []
+    assert validated["skillsets"] == [
+        {
+            "name": "test",
+            "path": str(config),
+            "sources": [{"locator": "./one", "skills": ["one"], "skipped": None}],
+        }
+    ]
+
+    run("sync", "--config", str(config), "--json")
+    synced = json.loads(capsys.readouterr().out)
+    assert synced == {"commits": {}, "skipped": [], "lock": None}
+
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path / "skillsets.local.toml", '[skillsets.x]\nsources = ["./one"]\n')
+    write(tmp_path / ".skillsets.toml", '[skillsets.x]\nsources = ["./one"]\n')
+    run("check", "--json")
+    shadowed = json.loads(capsys.readouterr().out)
+    assert shadowed["ok"] is True
+    assert shadowed["shadowed"] == [{"name": "x", "path": str(tmp_path / ".skillsets.toml")}]
+
+
+def test_json_outputs_report_failures(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    bad = write(tmp_path / "bad.toml", '[skillsets.x]\nsources = ["./missing"]\n')
+    run_fail("check", "--config", str(bad), "--json")
+    out = capsys.readouterr()
+    assert out.err == ""
+    checked = json.loads(out.out)
+    assert checked["ok"] is False
+    assert checked["problems"]
+    assert checked["skillsets"][0]["problems"] == checked["problems"]
+
     with pytest.raises(SystemExit) as info:
-        app(list(tokens))
+        app(["validate", "--config", str(bad), "--json"])
     assert info.value.code == 1
+    out = capsys.readouterr()
+    assert out.err == ""
+    validated = json.loads(out.out)
+    assert validated["ok"] is False
+    assert validated["findings"]
 
 
 def test_serve_hands_the_server_a_manager_and_a_reload(
@@ -1397,6 +1504,58 @@ def test_serve_hands_the_server_a_manager_and_a_reload(
     ]
 
 
+def test_lock_option_requires_the_lock_file(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    conf = write(tmp_path / "conf.toml", config_text(skills_root))
+    missing = tmp_path / "missing.lock.toml"
+    run_fail("catalog", "--config", str(conf), "--cache", str(tmp_path / "cache"), "--lock", str(missing))
+    assert f"lock file {missing} does not exist" in capsys.readouterr().err
+
+
+def test_locked_resolution_refuses_a_missing_checkout(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    conf = write(tmp_path / "conf.toml", '[skillsets.test]\nsources = ["gh:acme/lib/skills"]\n')
+    source = load_config([conf]).skillsets["test"].sources[0]
+    assert isinstance(source, GitSource)
+    cache = tmp_path / "cache"
+    write_lock(cache, {source.locator: LockEntry(url=source.url, ref=source.ref or "", commit="a" * 40)})
+    run_fail("catalog", "--config", str(conf), "--cache", str(cache), "--locked")
+    assert "is locked to aaaaaaaaaaaa but not in the cache" in capsys.readouterr().err
+
+
+def test_locked_optional_remote_skillset_is_skipped(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    conf = write(
+        tmp_path / "conf.toml",
+        f'[skillsets.test]\nsources = ["{skills_root.as_posix()}", {{ path = "gh:acme/lib", kind = "skillsets", optional = true }}]\n',
+    )
+    source = load_config([conf]).skillsets["test"].sources[1]
+    assert isinstance(source, GitSource)
+    cache = tmp_path / "cache"
+    write_lock(cache, {source.locator: LockEntry(url=source.url, ref=source.ref or "", commit="a" * 40)})
+    run("catalog", "--config", str(conf), "--cache", str(cache), "--locked")
+    captured = capsys.readouterr()
+    assert "skipped optional" in captured.err
+    assert "3 skills" in captured.out
+
+
+def run(*tokens: str) -> None:
+    with pytest.raises(SystemExit) as info:
+        app(list(tokens))
+    assert info.value.code in (0, None)
+
+
+def test_locked_remote_configuration_requires_a_lock_entry(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cache = tmp_path / "cache"
+    write_lock(cache, {})
+    run_fail("catalog", "--config", "gh:acme/lib", "--cache", str(cache), "--locked")
+    assert "is not in the lock file" in capsys.readouterr().err
+
+
+def test_sync_locked_requires_an_existing_lock(tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    conf = write(tmp_path / "conf.toml", config_text(skills_root))
+    cache = tmp_path / "cache"
+    run_fail("sync", "--config", str(conf), "--cache", str(cache), "--locked")
+    assert f"lock file {cache / 'skills.lock.toml'} does not exist" in capsys.readouterr().err
+
+
 def config_text(skills_root: Path) -> str:
     return f"""
 [skillsets.test]
@@ -1406,10 +1565,45 @@ description = "A test skillset."
 """
 
 
-def run(*tokens: str) -> None:
+def test_sync_locked_with_remote_configuration_checks_the_lock(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cache = tmp_path / "cache"
+    write_lock(cache, {})
+    run_fail("sync", "--config", "gh:acme/lib", "--cache", str(cache), "--locked")
+    assert "is not in the lock file" in capsys.readouterr().err
+
+
+def run_fail(*tokens: str) -> None:
     with pytest.raises(SystemExit) as info:
         app(list(tokens))
-    assert info.value.code in (0, None)
+    assert info.value.code == 1
+
+
+def test_configuration_sources_handles_locked_and_frozen_nested_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strict = write(tmp_path / "strict.toml", '[skillsets.top]\nsources = [{ path = "gh:acme/nested", kind = "skillsets" }]\n')
+    optional = write(
+        tmp_path / "optional.toml",
+        '[skillsets.top]\nsources = [{ path = "gh:acme/nested", kind = "skillsets", optional = true }]\n',
+    )
+    loaded_optional = load_config([optional])
+    source = loaded_optional.skillsets["top"].sources[0]
+    assert isinstance(source, GitSource)
+    cache = tmp_path / "cache"
+    lock = write_lock(cache, {source.locator: LockEntry(url=source.url, ref=source.ref or "", commit="a" * 40)})
+
+    collected = commands._configuration_sources(loaded_optional, cache, lock_path=lock, locked=True)
+    assert [item.locator for item in collected] == [source.locator]
+
+    loaded_strict = load_config([strict])
+    with pytest.raises(SyncError, match="is locked to aaaaaaaaaaaa but not in the cache"):
+        commands._configuration_sources(loaded_strict, cache, lock_path=lock, locked=True)
+
+    monkeypatch.setattr(
+        commands,
+        "sync_sources",
+        lambda sources, cache_root, **kwargs: SyncResult(commits={}, skipped=(), lock=lock),
+    )
+    collected = commands._configuration_sources(loaded_optional, cache, lock_path=lock, frozen=True)
+    assert [item.locator for item in collected] == [source.locator]
 
 
 def write(path: Path, text: str) -> Path:

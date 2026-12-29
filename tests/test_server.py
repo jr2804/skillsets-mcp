@@ -203,6 +203,39 @@ async def test_every_manage_tool(managed_server: tuple[FastMCP, manage.Manager, 
         assert deleted.data.startswith("deleted skillset 'extra' in ")
 
 
+async def test_manage_dry_run_previews_without_writing(managed_server: tuple[FastMCP, manage.Manager, Path], make_skill: WRITE) -> None:
+    server, manager, root = managed_server
+    make_skill("third-only")
+    manager.create_skillset("base", sources=["./extra-only"])
+    manager.create_skillset("extra", sources=["./extra-only"])
+    manager.add_include("test", "base")
+    manager.add_source("test", "./third-only")
+    path = root.parent / "skillsets.local.toml"
+    before = path.read_text(encoding="utf-8")
+
+    cases = [
+        ("create_skillset", {"name": "other", "sources": ["gh:acme/lib/skills/x"]}, "would create skillset 'other' in "),
+        ("edit_skillset", {"name": "test", "title": "Preview"}, "would update skillset 'test' in "),
+        ("delete_skillset", {"name": "extra"}, "would delete skillset 'extra' in "),
+        ("add_source", {"name": "test", "source": "gh:acme/lib/skills/y"}, "would update skillset 'test' in "),
+        ("remove_source", {"name": "test", "source": "./third-only"}, "would update skillset 'test' in "),
+        ("add_include", {"name": "test", "included": "extra"}, "would update skillset 'test' in "),
+        ("remove_include", {"name": "test", "included": "base"}, "would update skillset 'test' in "),
+    ]
+    async with Client(server) as client:
+        for tool, arguments, expected in cases:
+            result = await client.call_tool(tool, {**arguments, "dry_run": True})
+            assert result.data.startswith(expected)
+            assert "--- " in result.data
+            assert "+++ " in result.data
+            assert path.read_text(encoding="utf-8") == before
+        assert sorted(item["name"] for item in (await client.call_tool("list_skills")).data) == [
+            "extra-only",
+            "shared",
+            "third-only",
+        ]
+
+
 @pytest.fixture
 def server(make_skill: WRITE) -> FastMCP:
     root = make_skill("shared", description="Common rules.", files={"references/procedures.md": "Procedure text.\n"})

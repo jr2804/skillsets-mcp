@@ -18,9 +18,9 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | Configuration loader   | `src/skillsets_mcp/config.py`                                   | `CONFIG_ENV`, `HIERARCHY`, `config_entries`, `config_paths`, `config_files`, `load_config`, `load_configuration` (delegating to the external `config_hierarchy` package) |
 | Declaration resolution | `src/skillsets_mcp/declaration.py`                             | `HIERARCHY`, `SPELLINGS`, `advertised_files`, `directory_files`, `project_files`, `scope_files`, `is_local` — the only place that knows which files a project declares its skillsets in |
 | Source parsing         | `src/skillsets_mcp/sources.py`                                  | `parse_source`, `GitSource`, `LocalSource`, `Backend`, `BUILTIN_BACKENDS`, `validate_backend` |
-| Cache and lock         | `src/skillsets_mcp/cache.py`                                    | `CACHE_ENV`, `LOCK_NAME`, `source_dir`, `write_lock` |
+| Cache and lock         | `src/skillsets_mcp/cache.py`                                    | `CACHE_ENV`, `LOCK_ENV`, `LOCKED_ENV`, `source_dir`, `resolve_lock`, `is_locked`, `read_lock`, `write_lock`, `content_checksum`, `LockEntry`, `LockState` |
 | Git access             | `src/skillsets_mcp/git.py`                                      | `clone`, `update`, `head`, `origin`, `tag_at_head`, `repo_root` (dulwich) |
-| Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`, `ensure_cached` |
+| Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`, `ensure_cached`, lock verification and `--frozen` checkout |
 | Skill resolution       | `src/skillsets_mcp/catalog.py`                                  | `SKILL_FILE`, `MAX_DEPTH`, `expand_skillsets`, `resolve_sources`, `resolve_skillset`, `declaration_files`, `filter_skills`, `discover_skills` |
 | Declaration check      | `src/skillsets_mcp/validate.py`                                 | `validate`, `members`, `repository_root`, `Report`, `Finding` — no cache, no network |
 | MCP surface            | `src/skillsets_mcp/server.py`                                   | `build_server`, `list_skills`, `read_skill`    |

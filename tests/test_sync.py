@@ -9,7 +9,7 @@ import pytest
 
 from skillsets_mcp import git
 from skillsets_mcp import sync as sync_module
-from skillsets_mcp.cache import source_dir
+from skillsets_mcp.cache import LockEntry, LockState, source_dir, write_lock
 from skillsets_mcp.errors import SyncError
 from skillsets_mcp.sources import GitSource, LocalSource, parse_source
 from skillsets_mcp.sync import ensure_cached, materialise, sync_sources
@@ -171,3 +171,183 @@ def test_sync_sources_strict_failure_raises(tmp_path: Path, monkeypatch: pytest.
     optional = GitSource(locator="owner/repo", url="https://github.com/owner/repo.git", optional=True)
     with pytest.raises(SyncError, match="nope"):
         sync_sources([strict, optional], tmp_path)
+
+
+def test_sync_sources_reports_a_checksum_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sync_module, "materialise", lambda source, target: "a" * 40)
+
+    def fail(root: Path) -> str:
+        raise OSError("boom")
+
+    monkeypatch.setattr(sync_module, "content_checksum", fail)
+    with pytest.raises(SyncError, match="cannot checksum"):
+        sync_sources([SOURCE], tmp_path)
+
+
+def test_sync_sources_locked_verifies_without_fetching(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cache_root = tmp_path / "cache"
+    target = source_dir(cache_root, SOURCE)
+    (target / ".git").mkdir(parents=True)
+    write_lock(cache_root, {SOURCE.locator: LockEntry(url=SOURCE.url, ref="", commit="a" * 40)})
+    monkeypatch.setattr(sync_module.git, "head", lambda path: "a" * 40)
+    monkeypatch.setattr(sync_module, "materialise", _unexpected())
+    result = sync_sources([SOURCE], cache_root, locked=True)
+    assert result.commits == {SOURCE.locator: "a" * 40}
+    assert result.lock == cache_root / "skills.lock.toml"
+    assert result.skipped == ()
+
+
+def test_sync_sources_locked_skips_optional_and_refuses_strict_missing_entries(
+    tmp_path: Path,
+) -> None:
+    optional = GitSource(locator="owner/repo", url=SOURCE.url, optional=True)
+    result = sync_sources([optional], tmp_path, locked=True)
+    assert result.commits == {}
+    assert result.lock is None
+    assert result.skipped == (("owner/repo", f"is not in {tmp_path / 'skills.lock.toml'}"),)
+    with pytest.raises(SyncError, match="is not in the lock file"):
+        sync_sources([SOURCE], tmp_path, locked=True)
+
+
+def test_sync_sources_locked_reports_a_cache_problem(tmp_path: Path) -> None:
+    write_lock(tmp_path, {SOURCE.locator: LockEntry(url=SOURCE.url, ref="", commit="a" * 40)})
+    with pytest.raises(SyncError, match="is locked to aaaaaaaaaaaa but not in the cache"):
+        sync_sources([SOURCE], tmp_path, locked=True)
+
+
+def test_sync_sources_frozen_checks_out_the_locked_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cache_root = tmp_path / "cache"
+    lock = cache_root / "skills.lock.toml"
+    checksum = "sha256:" + "c" * 64
+    write_lock(cache_root, {SOURCE.locator: LockEntry(url=SOURCE.url, ref="", commit="a" * 40, checksum=checksum)})
+    calls: list[tuple[str, Path, str]] = []
+    monkeypatch.setattr(
+        sync_module,
+        "_checkout_at",
+        lambda source, target, commit: calls.append((source.locator, target, commit)) or commit,
+    )
+    monkeypatch.setattr(sync_module, "content_checksum", lambda root: checksum)
+    result = sync_sources([SOURCE], cache_root, frozen=True)
+    assert result.commits == {SOURCE.locator: "a" * 40}
+    assert result.lock == lock
+    assert calls == [(SOURCE.locator, source_dir(cache_root, SOURCE), "a" * 40)]
+
+
+def test_sync_sources_frozen_skips_optional_and_refuses_strict_missing_entries(tmp_path: Path) -> None:
+    optional = GitSource(locator="owner/repo", url=SOURCE.url, optional=True)
+    result = sync_sources([optional], tmp_path, frozen=True)
+    assert result.commits == {}
+    assert result.lock is None
+    assert result.skipped == (("owner/repo", f"is not in {tmp_path / 'skills.lock.toml'}"),)
+    with pytest.raises(SyncError, match="is not in the lock file"):
+        sync_sources([SOURCE], tmp_path, frozen=True)
+
+
+def test_sync_sources_frozen_refuses_a_mismatched_entry(tmp_path: Path) -> None:
+    write_lock(tmp_path, {SOURCE.locator: LockEntry(url="https://example.com/other.git", ref="", commit="a" * 40)})
+    with pytest.raises(SyncError, match="does not match its lock file entry"):
+        sync_sources([SOURCE], tmp_path, frozen=True)
+
+
+def test_sync_sources_frozen_requires_matching_checksums(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cache_root = tmp_path / "cache"
+    cache_root / "skills.lock.toml"
+    monkeypatch.setattr(sync_module, "_checkout_at", lambda source, target, commit: commit)
+    write_lock(cache_root, {SOURCE.locator: LockEntry(url=SOURCE.url, ref="", commit="a" * 40)})
+    with pytest.raises(SyncError, match="has no checksum"):
+        sync_sources([SOURCE], cache_root, frozen=True)
+
+    checksum = "sha256:" + "c" * 64
+    write_lock(cache_root, {SOURCE.locator: LockEntry(url=SOURCE.url, ref="", commit="a" * 40, checksum=checksum)})
+    monkeypatch.setattr(sync_module, "content_checksum", lambda root: "sha256:" + "d" * 64)
+    with pytest.raises(SyncError, match="does not match the checksum"):
+        sync_sources([SOURCE], cache_root, frozen=True)
+
+    def fail(root: Path) -> str:
+        raise OSError("boom")
+
+    monkeypatch.setattr(sync_module, "content_checksum", fail)
+    with pytest.raises(SyncError, match="cannot checksum"):
+        sync_sources([SOURCE], cache_root, frozen=True)
+
+
+def test_ensure_cached_in_locked_mode_does_not_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sync_module.git, "clone", _unexpected())
+    target = tmp_path / "repo"
+    ensure_cached(SOURCE, target, lock_state=LockState(locked=True))
+    assert not target.exists()
+
+
+def test_ensure_cached_with_a_lock_entry_clones_the_locked_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str | None] = []
+    monkeypatch.setattr(sync_module.git, "clone", lambda url, target, *, ref=None: calls.append(ref))
+    state = LockState(entries={SOURCE.locator: LockEntry(url=SOURCE.url, ref="", commit="a" * 40)})
+    ensure_cached(SOURCE, tmp_path / "repo", lock_state=state)
+    assert calls == ["a" * 40]
+
+
+def test_checkout_at_rejects_a_foreign_directory(tmp_path: Path) -> None:
+    target = tmp_path / "repo"
+    target.mkdir()
+    with pytest.raises(SyncError, match="not a git checkout"):
+        sync_module._checkout_at(SOURCE, target, "a" * 40)
+    with pytest.raises(SyncError, match="not a git checkout"):
+        sync_module._clone_at(SOURCE, target, "a" * 40)
+
+
+def test_checkout_at_clones_a_missing_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str | None] = []
+    monkeypatch.setattr(sync_module.git, "clone", lambda url, target, *, ref=None: calls.append(ref))
+    target = tmp_path / "repo"
+    assert sync_module._checkout_at(SOURCE, target, "a" * 40) == "a" * 40
+    assert calls == ["a" * 40]
+
+
+def test_clone_at_removes_a_failed_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(url: str, target: Path, *, ref: str | None = None) -> None:
+        (target / ".git").mkdir(parents=True)
+        raise git.GitError("boom")
+
+    monkeypatch.setattr(sync_module.git, "clone", fail)
+    target = tmp_path / "repo"
+    with pytest.raises(SyncError, match="cannot clone"):
+        sync_module._clone_at(SOURCE, target, "a" * 40)
+    assert not target.exists()
+
+
+def test_checkout_at_keeps_the_same_head_and_updates_a_different_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "repo"
+    (target / ".git").mkdir(parents=True)
+    monkeypatch.setattr(sync_module.git, "head", lambda path: "a" * 40)
+    monkeypatch.setattr(sync_module.git, "update", _unexpected())
+    assert sync_module._checkout_at(SOURCE, target, "a" * 40) == "a" * 40
+
+    monkeypatch.setattr(sync_module.git, "head", lambda path: "b" * 40)
+    calls: list[str | None] = []
+    monkeypatch.setattr(
+        sync_module.git,
+        "update",
+        lambda path, *, ref=None: calls.append(ref) or "a" * 40,
+    )
+    assert sync_module._checkout_at(SOURCE, target, "a" * 40) == "a" * 40
+    assert calls == ["a" * 40]
+
+
+def _unexpected() -> object:
+    def fail(*args: object, **kwargs: object) -> str:
+        raise AssertionError("locked sync must not fetch")
+
+    return fail
+
+
+def test_checkout_at_reports_a_failed_update(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "repo"
+    (target / ".git").mkdir(parents=True)
+    monkeypatch.setattr(sync_module.git, "head", lambda path: "b" * 40)
+
+    def fail(path: Path, *, ref: str | None = None) -> str:
+        raise git.GitError("offline")
+
+    monkeypatch.setattr(sync_module.git, "update", fail)
+    with pytest.raises(SyncError, match="cannot fetch"):
+        sync_module._checkout_at(SOURCE, target, "a" * 40)

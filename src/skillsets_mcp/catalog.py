@@ -10,7 +10,7 @@ from pathlib import Path
 from fastmcp import Skill
 
 from skillsets_mcp import declaration
-from skillsets_mcp.cache import source_dir
+from skillsets_mcp.cache import LockState, source_dir
 from skillsets_mcp.config import Config, Skillset, load_config
 from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError
 from skillsets_mcp.sources import GitSource, LocalSource, SkillSource, conventional_root, is_selected
@@ -39,12 +39,18 @@ class Resolution:
     skills: tuple[Skill, ...]
 
 
-def resolve_skillset(config: Config, cache_root: Path, name: str | None = None) -> Resolution:
+def resolve_skillset(
+    config: Config,
+    cache_root: Path,
+    name: str | None = None,
+    *,
+    lock: LockState | None = None,
+) -> Resolution:
     """Resolve the skillset to serve (``name`` or the default), in expansion order."""
     skillset = config.select(name)
     reports: list[SourceReport] = []
     for included in expand_skillsets(config.skillsets, [skillset.name]):
-        reports.extend(_resolve_sources(included, cache_root, stack=()))
+        reports.extend(_resolve_sources(included, cache_root, stack=(), lock=lock))
     merged = merge_reports(reports)
     if not merged:
         hint = " — run skillsets-mcp sync" if any(isinstance(report.source, GitSource) for report in reports) else ""
@@ -52,9 +58,9 @@ def resolve_skillset(config: Config, cache_root: Path, name: str | None = None) 
     return Resolution(skillset=skillset, sources=tuple(reports), skills=tuple(merged.values()))
 
 
-def resolve_sources(skillset: Skillset, cache_root: Path) -> list[SourceReport]:
+def resolve_sources(skillset: Skillset, cache_root: Path, *, lock: LockState | None = None) -> list[SourceReport]:
     """Resolve the sources one skillset declares itself, in declaration order."""
-    return _resolve_sources(skillset, cache_root, stack=())
+    return _resolve_sources(skillset, cache_root, stack=(), lock=lock)
 
 
 def declaration_files(source: SkillSource, cache_root: Path, *, base: Path | None = None) -> tuple[Path, ...]:
@@ -107,19 +113,25 @@ def expand_skillsets(skillsets: Mapping[str, Skillset], names: Sequence[str]) ->
     return expanded
 
 
-def _resolve_sources(skillset: Skillset, cache_root: Path, *, stack: tuple[str, ...]) -> list[SourceReport]:
+def _resolve_sources(
+    skillset: Skillset,
+    cache_root: Path,
+    *,
+    stack: tuple[str, ...],
+    lock: LockState | None = None,
+) -> list[SourceReport]:
     reports: list[SourceReport] = []
     for source in skillset.sources:
         if source.kind == "skillsets":
             try:
-                reports.extend(_resolve_skillset_source(skillset, source, cache_root, stack=stack))
+                reports.extend(_resolve_skillset_source(skillset, source, cache_root, stack=stack, lock=lock))
             except SkillsetsError as exc:
                 if not source.optional:
                     raise
                 reports.append(SourceReport(skillset=skillset.name, source=source, root=None, skipped=str(exc)))
             continue
         try:
-            root, reason = source_root(source, cache_root, base=skillset.base)
+            root, reason = source_root(source, cache_root, base=skillset.base, lock=lock)
             if root is None:
                 reports.append(SourceReport(skillset=skillset.name, source=source, root=None, skipped=reason))
                 continue
@@ -144,7 +156,13 @@ def filter_skills(skills: Sequence[Skill], source: SkillSource) -> list[Skill]:
     return selected
 
 
-def source_root(source: SkillSource, cache_root: Path, *, base: Path | None = None) -> tuple[Path | None, str | None]:
+def source_root(
+    source: SkillSource,
+    cache_root: Path,
+    *,
+    base: Path | None = None,
+    lock: LockState | None = None,
+) -> tuple[Path | None, str | None]:
     """The directory holding a source's skills, or ``(None, reason)`` when an optional one is unavailable.
 
     A relative local path is resolved against ``base`` — the directory of the config
@@ -165,19 +183,24 @@ def source_root(source: SkillSource, cache_root: Path, *, base: Path | None = No
         if path.is_dir():
             return path, None
         return _unavailable(source, f"does not exist: {path}")
+    if lock is not None:
+        problem = lock.problem(source, cache_root)
+        if problem is not None:
+            return _unavailable(source, problem)
     target = source_dir(cache_root, source)
     if not (target / ".git").is_dir():
         return _unavailable(source, "is not synced — run skillsets-mcp sync")
     if source.kind == "skillsets":
-        return target, None
-    root_name = conventional_root(source.kind)
-    if source.from_root:
-        base_dir = target
-        display = source.subdir
+        base_dir, display = target, source.subdir
     else:
-        conventional = target / root_name
-        base_dir = conventional if conventional.is_dir() else target
-        display = f"{root_name}/{source.subdir}" if source.subdir and conventional.is_dir() else source.subdir
+        root_name = conventional_root(source.kind)
+        if source.from_root:
+            base_dir = target
+            display = source.subdir
+        else:
+            conventional = target / root_name
+            base_dir = conventional if conventional.is_dir() else target
+            display = f"{root_name}/{source.subdir}" if source.subdir and conventional.is_dir() else source.subdir
     root = base_dir / source.subdir if source.subdir else base_dir
     if not root.is_dir():
         return _unavailable(source, f"has no directory {display!r} in the checkout")
@@ -190,11 +213,17 @@ def _resolve_skillset_source(
     cache_root: Path,
     *,
     stack: tuple[str, ...],
+    lock: LockState | None = None,
 ) -> list[SourceReport]:
     """Resolve the remote skillsets a ``kind = "skillsets"`` source selects."""
     if source.locator in stack:
         cycle = " -> ".join((*stack, source.locator))
         raise CatalogError(f"remote skillset sources form a cycle: {cycle}")
+    if isinstance(source, GitSource) and lock is not None:
+        problem = lock.problem(source, cache_root)
+        if problem is not None:
+            _root, reason = _unavailable(source, problem)
+            return [SourceReport(skillset=skillset.name, source=source, root=None, skipped=reason)]
     if isinstance(source, LocalSource):
         path = source.path.expanduser()
         if not path.is_absolute() and skillset.base is not None:
@@ -225,7 +254,7 @@ def _resolve_skillset_source(
     nested: list[SourceReport] = []
     next_stack = (*stack, source.locator)
     for item in expand_skillsets(remote.skillsets, selected):
-        nested.extend(_resolve_sources(item, cache_root, stack=next_stack))
+        nested.extend(_resolve_sources(item, cache_root, stack=next_stack, lock=lock))
     return nested
 
 

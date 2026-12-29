@@ -111,12 +111,16 @@ def _manage_tools(mcp: FastMCP, manager: manage.Manager, reload: Callable[[], Se
     by the library before the error is raised.
     """
 
-    def run(verb: str, name: str, write: Callable[[], Any]) -> str:
+    def run(verb: str, would: str, name: str, write: Callable[[], manage.Change], *, dry_run: bool = False) -> str:
         try:
-            path = write()
+            change = write()
         except SkillsetsError as exc:
             raise ToolError(str(exc)) from exc
-        message = f"{verb} skillset {name!r} in {path}"
+        if dry_run:
+            message = f"would {would} skillset {name!r} in {change.path}"
+            diff = change.diff()
+            return f"{message}\n{diff}" if diff else message
+        message = f"{verb} skillset {name!r} in {change.path}"
         if reload is not None:
             try:
                 message += f" — the server now serves {len(reload())} skill(s)"
@@ -134,10 +138,12 @@ def _manage_tools(mcp: FastMCP, manager: manage.Manager, reload: Callable[[], Se
         description: str = "",
         scope: str = "project",
         file: str | None = None,
+        dry_run: bool = False,
     ) -> str:
         """Create a skillset in the project (default) or user/global scope, in ``file`` or the closest applicable file."""
         return run(
             "created",
+            "create",
             name,
             lambda: manager.create_skillset(
                 name,
@@ -147,20 +153,25 @@ def _manage_tools(mcp: FastMCP, manager: manage.Manager, reload: Callable[[], Se
                 description=description,
                 scope=scope,
                 file=Path(file) if file else None,
+                dry_run=dry_run,
             ),
+            dry_run=dry_run,
         )
 
     @mcp.tool
     def edit_skillset(
         name: str,
+        *,
         title: str | None = None,
         description: str | None = None,
         scope: str = "project",
         file: str | None = None,
+        dry_run: bool = False,
     ) -> str:
         """Set a skillset's title/description (an empty string removes the key) in the file that defines it."""
         return run(
             "updated",
+            "update",
             name,
             lambda: manager.edit_skillset(
                 name,
@@ -168,33 +179,89 @@ def _manage_tools(mcp: FastMCP, manager: manage.Manager, reload: Callable[[], Se
                 description=description,
                 scope=scope,
                 file=Path(file) if file else None,
+                dry_run=dry_run,
             ),
+            dry_run=dry_run,
         )
 
     @mcp.tool
-    def delete_skillset(name: str, scope: str = "project", file: str | None = None) -> str:
+    def delete_skillset(name: str, scope: str = "project", file: str | None = None, dry_run: bool = False) -> str:
         """Delete a skillset's table from the file that defines it; the file goes too when it empties."""
-        return run("deleted", name, lambda: manager.delete_skillset(name, scope=scope, file=Path(file) if file else None))
+        return run(
+            "deleted",
+            "delete",
+            name,
+            lambda: manager.delete_skillset(name, scope=scope, file=Path(file) if file else None, dry_run=dry_run),
+            dry_run=dry_run,
+        )
 
     @mcp.tool
-    def add_source(name: str, source: str | dict[str, Any], scope: str = "project", file: str | None = None) -> str:
+    def add_source(
+        name: str,
+        source: str | dict[str, Any],
+        scope: str = "project",
+        file: str | None = None,
+        dry_run: bool = False,
+    ) -> str:
         """Add a source — one skill, a directory, or a remote declaration — to a skillset."""
-        return run("updated", name, lambda: manager.add_source(name, source, scope=scope, file=Path(file) if file else None))
+        return run(
+            "updated",
+            "update",
+            name,
+            lambda: manager.add_source(name, source, scope=scope, file=Path(file) if file else None, dry_run=dry_run),
+            dry_run=dry_run,
+        )
 
     @mcp.tool
-    def remove_source(name: str, source: str | dict[str, Any], scope: str = "project", file: str | None = None) -> str:
+    def remove_source(
+        name: str,
+        source: str | dict[str, Any],
+        scope: str = "project",
+        file: str | None = None,
+        dry_run: bool = False,
+    ) -> str:
         """Remove a source from a skillset, matched by locator, ref and options."""
-        return run("updated", name, lambda: manager.remove_source(name, source, scope=scope, file=Path(file) if file else None))
+        return run(
+            "updated",
+            "update",
+            name,
+            lambda: manager.remove_source(name, source, scope=scope, file=Path(file) if file else None, dry_run=dry_run),
+            dry_run=dry_run,
+        )
 
     @mcp.tool
-    def add_include(name: str, included: str, scope: str = "project", file: str | None = None) -> str:
+    def add_include(
+        name: str,
+        included: str,
+        scope: str = "project",
+        file: str | None = None,
+        dry_run: bool = False,
+    ) -> str:
         """Include another skillset in this one — the same effect as ``include = [...]``."""
-        return run("updated", name, lambda: manager.add_include(name, included, scope=scope, file=Path(file) if file else None))
+        return run(
+            "updated",
+            "update",
+            name,
+            lambda: manager.add_include(name, included, scope=scope, file=Path(file) if file else None, dry_run=dry_run),
+            dry_run=dry_run,
+        )
 
     @mcp.tool
-    def remove_include(name: str, included: str, scope: str = "project", file: str | None = None) -> str:
+    def remove_include(
+        name: str,
+        included: str,
+        scope: str = "project",
+        file: str | None = None,
+        dry_run: bool = False,
+    ) -> str:
         """Stop including a skillset in this one."""
-        return run("updated", name, lambda: manager.remove_include(name, included, scope=scope, file=Path(file) if file else None))
+        return run(
+            "updated",
+            "update",
+            name,
+            lambda: manager.remove_include(name, included, scope=scope, file=Path(file) if file else None, dry_run=dry_run),
+            dry_run=dry_run,
+        )
 
     if reload is not None:
 

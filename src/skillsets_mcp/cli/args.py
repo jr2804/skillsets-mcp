@@ -15,6 +15,21 @@ ConfigOption = Annotated[
     Parameter(name="--config", help="Configuration file, directory or remote source; repeatable. Uses the discovered hierarchy when omitted."),
 ]
 CacheOption = Annotated[Path | None, Parameter(name="--cache", help="Cache directory for synced sources.")]
+LockOption = Annotated[
+    Path | None,
+    Parameter(name="--lock", help="Lock file to read or write instead of <cache>/skills.lock.toml; falls back to SKILLSETS_LOCK."),
+]
+LockedOption = Annotated[
+    bool,
+    Parameter(
+        name="--locked",
+        help="Require the lock file (or SKILLSETS_LOCKED) and verify every git source against it; never clone or fetch.",
+    ),
+]
+FrozenOption = Annotated[
+    bool,
+    Parameter(name="--frozen", help="Sync to the locked commits and refuse if the lock would change or an entry is missing."),
+]
 SkillsetOption = Annotated[
     str | None,
     Parameter(name="--skillset", help="Skillset to serve or list; defaults to the only declared one."),
@@ -36,7 +51,8 @@ PinOption = Annotated[
 ]
 RefOption = Annotated[str | None, Parameter(name="--ref", help="Branch or tag to install from.")]
 ListOption = Annotated[bool, Parameter(name="--list", help="Show the skillsets the repository declares, without installing.")]
-JsonOption = Annotated[bool, Parameter(name="--json", help="Print the --list result as one JSON document; only valid together with --list.")]
+JsonOption = Annotated[bool, Parameter(name="--json", help="Print one JSON document instead of text (install requires --list).")]
+DryRunOption = Annotated[bool, Parameter(name="--dry-run", help="Show the change and its unified diff without writing anything.")]
 NamespaceOption = Annotated[
     str | None,
     Parameter(

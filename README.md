@@ -34,6 +34,14 @@ agent-skills repository works, as a git source (`gh:owner/repo/sub/dir` or a ful
 or a local path. The tutorial uses fictional repositories; the `jr2804/sdo-skills`
 reference below is real. An unprefixed path is local.
 
+Most of the agent-skills ecosystem solves the *installation* side: it copies or
+symlinks skills into the directories each agent reads, or pins them beside the tools
+that ship them. `skillsets-mcp` is the delivery side — it reads skills from wherever
+they live and serves a chosen set over MCP, so one repository can feed several
+projects, hosts and named selections without copying a single file. [Related
+projects](#related-projects) lists those tools and what each does that this one
+does not.
+
 ## Connect an MCP host
 
 [`jr2804/sdo-skills`](https://github.com/jr2804/sdo-skills) publishes three ready-made
@@ -57,7 +65,8 @@ Point a host at that directory and the merge is visible to it. The first `serve`
 `catalog`) clones every git source the served skillset needs into `~/.cache/skillsets`,
 so no manual `sync` is needed beforehand; later runs read those checkouts without
 fetching. `sync` is the explicit fetch: it updates the checkouts, materialises remote
-declarations and records the resolved commits in `skills.lock.toml`:
+declarations and records the resolved commits and a SHA-256 content digest of each
+checkout in `skills.lock.toml`:
 
 ```console
 $ uvx skillsets-mcp sync --config ~/src/sdo-skills/skillsets
@@ -106,8 +115,9 @@ into your global configuration and prints a fragment you can paste: see
 With this configuration the `3gpp` skillset serves 13 skills — the five `sdo-*` skills
 of `common` and the eight `3gpp-*` ones. The `etsi-tools` skillset holds one optional
 source; had it been unreachable, `sync` would have printed `skipped optional …` and
-carried on instead of failing. `sync` records every commit in `skills.lock.toml`;
-after that, `serve`, `catalog` and `check` read the cached checkouts without fetching:
+carried on instead of failing. `sync` records every commit and content digest in
+`skills.lock.toml`; after that, `serve`, `catalog` and `check` read the cached
+checkouts without fetching and verify that each checkout still matches its lock entry:
 
 ```console
 $ uvx skillsets-mcp catalog --config ~/src/sdo-skills/skillsets --skillset 3gpp
@@ -126,6 +136,7 @@ skillset 3gpp — 13 skills
 - [What problem does this solve?](#what-problem-does-this-solve)
 - [Connect an MCP host](#connect-an-mcp-host)
 - [Why skillsets?](#why-skillsets)
+- [Related projects](#related-projects)
 - [Tutorial](#tutorial)
   - [1. Serve a single skill](#1-serve-a-single-skill)
   - [2. Collect skills into a skillset](#2-collect-skills-into-a-skillset)
@@ -148,9 +159,11 @@ skillset 3gpp — 13 skills
 
 ## Why skillsets?
 
-Copying a skill into each project works for one tool in one repository, but not for
-several projects, tools and hosts — [the problem above](#what-problem-does-this-solve).
-A skillset configuration fixes it:
+Copying a skill into each project — or letting a tool compile it into each agent's
+files — works for one host in one repository, but not for several projects, tools
+and hosts ([the problem above](#what-problem-does-this-solve)). A skillset
+configuration keeps the skill in its own repository and serves the set a host asks
+for:
 
 - **One source of truth.** Skills stay in their own repositories. Every project points
   at the same source, so an update lands everywhere instead of drifting between copies.
@@ -164,13 +177,47 @@ A skillset configuration fixes it:
   shallowest `SKILL.md` wins — no flattening, symlinking or renaming.
 - **Per-project overrides without forks.** Commit `skillsets.toml` for the team and put
   personal additions in `skillsets.local.toml`, which stays out of git.
-- **Reproducible and offline-friendly.** Git sources are pinned by commit in
-  `skills.lock.toml`; `sync` is the only command that fetches, and `serve`,
-  `catalog` and `check` then read the local cache only.
-- **Host-agnostic.** One MCP server per skillset works with any MCP host; hosts that
-  implement the skills extension see the skills natively, the rest use the two tools.
-  The same repositories remain normal skills repositories — `npx skills add` still
-  works — so you do not have to choose between the two worlds.
+- **Reproducible and offline-friendly.** Git sources are pinned by commit and
+  content digest in `skills.lock.toml`; `sync` is the only command that fetches, and
+  `serve`, `catalog` and `check` verify the local cache against the lock without
+  fetching. `--locked` refuses anything unlocked; `sync --frozen` checks out the
+  locked commits without moving them.
+- **Host-agnostic, nothing to install into a project.** One MCP server per skillset
+  works with any MCP host; hosts that implement the skills extension see the skills
+  natively, the rest use the two tools. No copies, symlinks or per-agent outputs are
+  written into the project. The same repositories remain normal skills repositories —
+  `npx skills add` still works — so you do not have to choose between the two worlds.
+
+## Related projects
+
+Several projects manage agent skills and agent configuration. They mostly solve the
+other half — materialising skills into directories or files an agent reads — and
+complement `skillsets-mcp`: none of them serves a composable, named skill catalogue over
+MCP.
+
+| Project | What it does | How it differs from `skillsets-mcp` |
+| --- | --- | --- |
+| [hidsp/dot-agents](https://github.com/hidsp/dot-agents) | One `.agents/` source of truth for rules, skills and MCP settings, compiled into 12 agent targets; remote packs with a lock file, profiles, drift checks and a GitHub Action | Generates agent-specific files (rules and MCP configs too) and installs packs into the repository; no MCP skills server, named skillsets or include composition |
+| [getsentry/dotagents](https://github.com/getsentry/dotagents) | Declares skills, MCP servers, hooks, subagents and plugins in `agents.toml`; symlinks skills into about 10 agent directories; lock file, trust policy, `--all` discovery | Also owns MCP server, hook, subagent and plugin configuration; global or project scope rather than merged layers; no MCP skills server, named skillsets or include composition |
+| [mise `skills`](https://mise.jdx.dev/cli/skills.html) | Tool manager; tools ship skills matching the active version, and experimental `[skills]` declares git, npm or local skills; lock file with digest, file excludes, patches and frontmatter overrides; symlinks into agent directories | Ties skills to tool versions and symlinks them into the project; no MCP skills server, named skillsets, include graph or remote declarations |
+
+What `skillsets-mcp` does that they do not:
+
+- **MCP delivery, not copies.** One MCP server per skillset works in any MCP host; hosts
+  with the skills extension read the catalogue natively, the rest call two tools.
+  Nothing is written into the project.
+- **Named, composable skillsets.** The `include` graph with deterministic order,
+  diamonds, closest-wins shadowing across layers and duplicate-name errors. A host is
+  pointed at one skillset rather than a flat pile of skills.
+- **Layered, recursive declarations.** Project and user layers, `conf.d` splitting,
+  remote `kind = "skillsets"` declarations, custom backends, and `install` to pin a
+  published repository's skillsets under a namespace.
+- **Management that stays live.** The same seven manage operations work through the
+  CLI, the Python API and MCP tools; a running server validates and reloads in place;
+  `validate` and `check` run offline for CI.
+
+They can be used together: for example mise installs tools and tasks while
+`skillsets-mcp` serves the shared skillsets a team composes from several repositories.
 
 ## Tutorial
 
@@ -339,10 +386,29 @@ serving 4 skills for skillset writing over stdio
 ```
 
 `sync` writes one shallow checkout per repository and ref under
-`~/.cache/skillsets` (`--cache` or `SKILLSETS_CACHE` override it) and records the
-resolved commits in `skills.lock.toml`. `serve`, `catalog` and `check` only read
-the cache, so a laptop can start the server without network access; an unsynced
-repository fails with an instruction to run `sync`.
+`~/.cache/skillsets` (`--cache` or `SKILLSETS_CACHE` override it) and records each
+resolved commit plus a deterministic `sha256:` digest of the checkout's files
+(excluding `.git`) in `skills.lock.toml`. `serve`, `catalog` and `check` verify that
+the cached checkout is at the locked commit and still has that digest; a modified
+cache or a moved pin fails with a message to run `sync`. A missing checkout is cloned
+at its locked commit when `serve` or `catalog` bootstraps. When the lock file is
+absent they simply use the cache as before, so a laptop can start the server without
+network access.
+
+For CI and reproducible checkouts:
+
+- `--lock PATH` (or `SKILLSETS_LOCK`) selects an explicit lock file instead of
+  `<cache>/skills.lock.toml`; `sync --lock PATH` writes there, so a lock can be
+  committed or passed as a build artifact. No project lock is auto-discovered.
+- `--locked` (or `SKILLSETS_LOCKED=1`) on `serve`, `catalog`, `check` and `sync`
+  requires every strict git source to have a matching lock entry and refuses to clone
+  a missing checkout; optional sources may still be skipped.
+- `sync --frozen` fetches no branch tips: it checks out the commit already recorded in
+  the lock (cloning the repository when needed), verifies its digest, and fails on a
+  missing entry or modified cache. Use it for offline or reproducible runs.
+
+All lock-aware commands accept `--lock` and `--locked`; `sync --frozen` implies strict
+verification.
 
 ### Source syntax
 
@@ -670,11 +736,11 @@ the published declaration:
 
 | Command                      | Does                                                       |
 | ---------------------------- | ---------------------------------------------------------- |
-| `serve`                      | Serve a skillset (`--skillset`) over stdio (default) or `--transport http`; clones a missing source |
-| `catalog`                    | List a skillset's (`--skillset`) skills, in order; clones a missing source |
-| `check`                      | Validate every declared skillset (reads the cache only) |
+| `serve`                      | Serve a skillset (`--skillset`) over stdio (default) or `--transport http`; clones a missing source at its locked commit |
+| `catalog`                    | List a skillset's (`--skillset`) skills, in order; clones a missing source at its locked commit |
+| `check`                      | Validate every declared skillset and verify lock entries (reads the cache only) |
 | `validate`                  | Check the declaration alone — no cache, no network (`--skillset`) |
-| `sync`                       | Update the cached git sources and remote declarations, and write the lock file |
+| `sync`                       | Update the cached git sources and remote declarations, and write the lock file (`--frozen` verifies without moving pins) |
 | `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--json`, `--skillset`, `--namespace`, `--to`, `--pin`, `--ref`, `--force`) |
 | `create-skillset`, `edit-skillset`, `delete-skillset`, `add-source`, `remove-source`, `add-include`, `remove-include` | Maintain skillsets (`--scope`, `--file`, `--source`, `--include`, `--title`, `--description`); see [Manage skillsets](#manage-skillsets) |
 
@@ -684,6 +750,8 @@ definitions and skillsets that resolve to zero skills — and exits 1 when anyth
 wrong. `serve` and `catalog` clone a git source whose checkout is missing from the
 cache and never fetch or update one that is already there, so a host starts on a fresh
 machine and a synced machine serves offline; `sync` is what updates the checkouts.
+Every command that resolves git sources accepts `--lock PATH`/`SKILLSETS_LOCK` and
+`--locked`/`SKILLSETS_LOCKED=1`; see [step 6](#6-clone-on-first-use-sync-to-update).
 
 `validate` (also spelled `validate-skillsets`) checks the declaration without
 resolving it — no cache, no network, nothing fetched. It refuses a local source that
@@ -814,7 +882,9 @@ cut and no GitHub release is published.
 
 A repository that publishes skillsets can gate its own declaration in the same place:
 `skillsets-mcp validate` needs no cache and no network, so it runs on a fresh
-checkout.
+checkout. To gate a synced cache instead, run `skillsets-mcp check --locked` and
+`SKILLSETS_LOCKED=1 skillsets-mcp sync --frozen`; pass `--lock`/`SKILLSETS_LOCK` when
+the lock file travels with the build.
 
 The release notes use the `OPENROUTER_API_KEY` repository secret (or the `pypi`
 environment secret). Without it — or when the request fails — the workflow falls back

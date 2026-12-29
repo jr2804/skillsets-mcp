@@ -217,15 +217,24 @@ serving 4 skills for skillset writing over stdio
 ```
 
 `sync` writes one shallow checkout per repository and ref under `~/.cache/skillsets`
-(`--cache` or `SKILLSETS_CACHE` override it) and records the resolved commits in
-`skills.lock.toml`. `serve` and `catalog` clone a source whose checkout is missing —
-so a fresh machine works without a manual `sync` — and never update one that is
-already there:
+(`--cache` or `SKILLSETS_CACHE` override it) and records the resolved commit and a
+content digest (`sha256:` over sorted paths and bytes, excluding `.git`) in
+`skills.lock.toml`. `serve`, `catalog` and `check` verify the cached checkout against
+that entry, clone a missing checkout at the locked commit, and never update an
+existing checkout:
 
 - offline starts work once the cache holds the sources,
+- a cache checkout at another commit or with a modified file fails verification and
+  tells you to run `sync` — or remove the modified checkout and sync again,
 - `sync` is the update: `serve` and `catalog` never fetch an existing checkout,
 - `check` never fetches and reports `source '…' is not synced — run skillsets-mcp sync`,
 - local sources never need a sync.
+
+For reproducible or CI runs, pass `--lock PATH` (or `SKILLSETS_LOCK`) to use a lock
+file outside the cache. `--locked` (or `SKILLSETS_LOCKED=1`) makes `serve`, `catalog`,
+`check` and `sync` require a lock entry for every strict git source and refuse to
+clone a missing checkout. `sync --frozen` checks out the locked commit without moving
+the pin, verifies the digest, and fails when an entry is missing.
 
 An **optional** source (`{ path = "…", optional = true }`) is skipped with a warning
 instead of failing; use it for sources that only some developers have, such as an
@@ -307,7 +316,7 @@ it breaks down:
 | Enabling | every file present is active | a skillset selects sources |
 | Sharing | copy or symlink per project | one skillset definition, included by every skillset that needs it |
 | Subfolders | flat `<name>/SKILL.md`; nested trees need flattening | a repo subdirectory or a container scanned up to 3 levels |
-| Versions | whatever was copied | commits pinned in `skills.lock.toml` |
+| Versions | whatever was copied | commits and content digests pinned in `skills.lock.toml` |
 | Overrides | edit the copy | `skillsets.local.toml` |
 | Several hosts | one folder per host | one MCP server, any host |
 
@@ -422,8 +431,10 @@ sources = [
 ]
 ```
 
-The lock file records the resolved commit of every git source, so a `sync` on another
-machine reproduces the same content.
+The lock file records the resolved commit and content digest of every git source, so
+a `sync` on another machine reproduces the same content. A modified cache fails
+verification; `sync --frozen --lock <file>` restores the locked commits without moving
+them.
 
 ### A custom host and a remote declaration
 
