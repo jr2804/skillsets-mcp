@@ -146,6 +146,7 @@ skillset 3gpp — 13 skills
   - [6. Clone on first use, sync to update](#6-clone-on-first-use-sync-to-update)
   - [Source syntax](#source-syntax)
 - [Configuration discovery](#configuration-discovery)
+- [Security and trust](#security-and-trust)
 - [Where a repository declares its skillsets](#where-a-repository-declares-its-skillsets)
 - [Install from a repository](#install-from-a-repository)
 - [Host configuration](#host-configuration)
@@ -497,6 +498,43 @@ expands to its `config.toml` and local variants, every sibling `*.toml`, and
 remote declaration sources — and any `kind = "skillsets"` source they reach — into
 the cache before reading them; `serve`, `catalog` and `check` read only the cache.
 
+## Security and trust
+
+`skillsets-mcp` does not execute skill content: fetching, syncing, validating,
+cataloguing and serving only read files. Git access uses dulwich, never a `git`
+executable. Skill content is still instructions for your agent — review a
+repository before serving its skills.
+
+Safety limits are enforced on every source regardless of whether it is local, a
+git checkout, or a shaped copy:
+
+- A container scan visits at most 1,024 entries and a skill directory contains at
+  most 1,024 entries. A skill file may be at most 1 MiB and a skill at most 5 MiB.
+- Directory symlinks are not followed during discovery. A symlink inside a skill
+  that points outside its source root is refused, and submodule/gitlink entries in
+  cached checkouts are rejected.
+- On POSIX, cached checkout files are made read-only after a clone or update and
+  thawed before the next one. The lock digest from `sync` remains the integrity
+  check on every platform.
+
+Which commands can reach the network: `sync` fetches updates and remote
+declarations, `install` clones a repository and its optional ref, and `serve` or
+`catalog` clone a missing checkout on first use. `validate` and `check` never touch
+the network, and `check` reads only the cache. Pass `--offline` (or set
+`SKILLSETS_OFFLINE=1`) to `serve`, `catalog`, `check`, `sync`, `install` and the
+manage commands to refuse every clone or fetch with a clear "cache is missing"
+message; optional remote declarations are skipped with a warning, and locked mode
+already refuses to clone a missing checkout.
+
+For an opt-in trust policy, `~/.config/skillsets/trust.toml` lists allowed git
+source patterns (matched against the locator or URL) and trusted local path roots.
+It is user-layer only — a project configuration can never widen it. Manage it with
+`trust-add`, `trust-remove` and `trust-list`. Pass `--trusted-only` (or set
+`SKILLSETS_TRUSTED_ONLY=1`) to `serve`, `catalog`, `check`, `sync` and `install` to
+refuse sources that do not match the list; local sources must then stay inside the
+project/config roots or a trusted path root. Default mode is unchanged so existing
+setups keep working.
+
 ## Where a repository declares its skillsets
 
 A repository that publishes skillsets declares them once, in one of these places.
@@ -755,6 +793,7 @@ the published declaration:
 | `validate`                  | Check the declaration alone — no cache, no network (`--skillset`) |
 | `sync`                       | Update the cached git sources and remote declarations, and write the lock file (`--frozen` verifies without moving pins) |
 | `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--json`, `--skillset`, `--namespace`, `--to`, `--pin`, `--ref`, `--force`) |
+| `trust-add`, `trust-remove`, `trust-list` | Manage the user-layer trust allow-list in `~/.config/skillsets/trust.toml` (`trust-add --path` for a local root) |
 | `create-skillset`, `edit-skillset`, `delete-skillset`, `add-source`, `remove-source`, `add-include`, `remove-include` | Maintain skillsets (`--scope`, `--file`, `--source`, `--include`, `--title`, `--description`); see [Manage skillsets](#manage-skillsets) |
 
 `check` is the gate to run before serving: it reports missing strict sources, skipped
@@ -765,6 +804,10 @@ cache and never fetch or update one that is already there, so a host starts on a
 machine and a synced machine serves offline; `sync` is what updates the checkouts.
 Every command that resolves git sources accepts `--lock PATH`/`SKILLSETS_LOCK` and
 `--locked`/`SKILLSETS_LOCKED=1`; see [step 6](#6-clone-on-first-use-sync-to-update).
+Every network-capable command accepts `--offline`/`SKILLSETS_OFFLINE=1`, and
+`serve`, `catalog`, `check`, `sync` and `install` accept
+`--trusted-only`/`SKILLSETS_TRUSTED_ONLY=1`; see
+[Security and trust](#security-and-trust).
 
 `validate` (also spelled `validate-skillsets`) checks the declaration without
 resolving it — no cache, no network, nothing fetched. It refuses a local source that
@@ -830,6 +873,7 @@ skillsets-mcp/
 │   ├── sources.py              # source syntax -> local/git sources
 │   ├── cache.py                # cache layout and skills.lock.toml
 │   ├── git.py                  # dulwich clone/fetch (no git executable)
+│   ├── trust.py                # user-layer trust list and --trusted-only policy
 │   ├── sync.py                 # clone or update the cache checkouts
 │   ├── install.py              # repository probing and pinned configuration rendering
 │   ├── manage.py               # writing skillsets: scope/file targeting, validated writes

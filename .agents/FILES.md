@@ -19,15 +19,16 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | Declaration resolution | `src/skillsets_mcp/declaration.py`                             | `HIERARCHY`, `SPELLINGS`, `advertised_files`, `directory_files`, `project_files`, `scope_files`, `is_local` — the only place that knows which files a project declares its skillsets in |
 | Source parsing         | `src/skillsets_mcp/sources.py`                                  | `parse_source`, `GitSource`, `LocalSource`, `Backend`, `BUILTIN_BACKENDS`, `validate_backend`, `omit_matches`, `has_shaping` |
 | Skill shaping          | `src/skillsets_mcp/shaping.py`                                  | `shape_skills` (derived cache copies: omit, unified-diff patches, frontmatter merge/remove) |
-| Cache and lock         | `src/skillsets_mcp/cache.py`                                    | `CACHE_ENV`, `LOCK_ENV`, `LOCKED_ENV`, `source_dir`, `resolve_lock`, `is_locked`, `read_lock`, `write_lock`, `content_checksum`, `LockEntry`, `LockState` |
-| Git access             | `src/skillsets_mcp/git.py`                                      | `clone`, `update`, `head`, `origin`, `tag_at_head`, `repo_root` (dulwich) |
+| Cache and lock         | `src/skillsets_mcp/cache.py`                                    | `CACHE_ENV`, `LOCK_ENV`, `LOCKED_ENV`, `OFFLINE_ENV`, `source_dir`, `resolve_lock`, `is_locked`, `is_offline`, `protect_checkout`, `thaw_checkout`, `read_lock`, `write_lock`, `content_checksum`, `LockEntry`, `LockState` |
+| Git access             | `src/skillsets_mcp/git.py`                                      | `clone`, `update`, `head`, `origin`, `tag_at_head`, `repo_root`, `submodule_paths` (dulwich) |
 | Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`, `ensure_cached`, lock verification and `--frozen` checkout |
-| Skill resolution       | `src/skillsets_mcp/catalog.py`                                  | `SKILL_FILE`, `MAX_DEPTH`, `expand_skillsets`, `resolve_sources`, `resolve_skillset`, `declaration_files`, `filter_skills`, `discover_skills` |
+| Skill resolution       | `src/skillsets_mcp/catalog.py`                                  | `SKILL_FILE`, `MAX_DEPTH`, `MAX_SCAN_ENTRIES`, `MAX_SKILL_ENTRIES`, `MAX_SKILL_FILE_BYTES`, `MAX_SKILL_BYTES`, `expand_skillsets`, `resolve_sources`, `resolve_skillset`, `declaration_files`, `filter_skills`, `discover_skills` |
 | Declaration check      | `src/skillsets_mcp/validate.py`                                 | `validate`, `members`, `repository_root`, `Report`, `Finding` — no cache, no network |
 | MCP surface            | `src/skillsets_mcp/server.py`                                   | `build_server`, `list_skills`, `read_skill`    |
 | Reference config       | `examples/{basic,composed}.toml`                                 | `[skillsets.*]`: `sources`, `include`, `title`, `description`; `[backends.*]` |
 | Repository install     | `src/skillsets_mcp/install.py`                                  | `probe`, `install`, `render`, `CONFIG_FILES`, `MARKER` |
 | Skillset management    | `src/skillsets_mcp/manage.py`                                   | `Manager`, `create_skillset`, `edit_skillset`, `delete_skillset`, `add_source`, `remove_source`, `add_include`, `remove_include`, `target_file` |
+| Trust policy           | `src/skillsets_mcp/trust.py`                                    | `TrustPolicy`, `trust_path`, `is_trusted_only`, `read_trust`, `write_trust`, `add_trust`, `remove_trust`, `allowed_roots`, `require_source` |
 | Test suite             | `tests/`                                                        | `test_*.py`, `conftest.py`                      |
 | Project metadata       | `pyproject.toml`                                                | `[project]`, `[tool.pytest.ini_options]`        |
 | Linter/formatter       | `ruff.toml`                                                     | Ruff rule selection, line length                |
@@ -43,7 +44,9 @@ Kept compact — agents hallucinate less when they know where definitions live.
 
 - A source is either a **single skill** (its directory contains `SKILL.md`) or a
   **container** scanned up to `MAX_DEPTH` (3) levels; a `SKILL.md` stops the descent,
-  so the shallowest skill shadows deeper ones.
+  so the shallowest skill shadows deeper ones. Discovery skips dot directories and
+  directory symlinks, refuses symlinks escaping the source root, and enforces 1,024
+  entries per scan/skill, 1 MiB per file and 5 MiB per skill.
 - Unprefixed source paths are local and strict; git repositories use a backend prefix
   (`gh:`, `cb:`, `gl:` or `[backends.<name>]`) or a full URL / `git@` scp syntax; only
   a git source takes a `ref`. Conventional subdirectories resolve below `skills/` or

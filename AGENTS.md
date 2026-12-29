@@ -147,7 +147,11 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    (including nested `kind = "skillsets"` sources) through dulwich, no git executable.
    `check` reads the cache only; `install` only writes a configuration file. Both MCP
    surfaces stay complete: everything reachable through the skills extension is
-   reachable through `read_skill`.
+   reachable through `read_skill`. `--offline`/`SKILLSETS_OFFLINE` refuses every
+   clone/fetch, content limits (1,024 entries per scan/skill, 1 MiB per file, 5 MiB
+   per skill) and symlink/gitlink containment apply to every source, and the opt-in
+   `--trusted-only` policy reads only the user-layer
+   `~/.config/skillsets/trust.toml`.
 6. **Only `server.py` builds the server.** `catalog.py` may use the FastMCP `Skill`
    model but must not import the server, so the catalog stays testable without one;
    `config.py` is plain policy and imports neither.
@@ -155,7 +159,9 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    `validate` (alias `validate-skillsets`), `sync`, `install`, their option spellings, the discovery order above, `--skillset`,
    `--to`/`--pin`/`--ref`/`--list`/`--json`/`--force`/`--namespace` for `install`, `--config`/
    `SKILLSETS_CONFIG`, `--cache`/`SKILLSETS_CACHE`, `--lock`/`SKILLSETS_LOCK`,
-   `--locked`/`SKILLSETS_LOCKED`, `sync --frozen`, and exit code 1 on any error stay
+   `--locked`/`SKILLSETS_LOCKED`, `--offline`/`SKILLSETS_OFFLINE`,
+   `--trusted-only`/`SKILLSETS_TRUSTED_ONLY`, `trust-add`/`trust-remove`/`trust-list`,
+   `sync --frozen`, and exit code 1 on any error stay
    stable unless the change is deliberate. `--config`/`SKILLSETS_CONFIG` accept files,
    directories or remote declaration sources (`gh:…`, URLs). Source table keys are
    `path`, `ref`, `optional`, `kind`, `select`, `exclude`, `omit`, `frontmatter`,
@@ -201,7 +207,9 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
 16. **Git is dulwich, never an executable.** `src/skillsets_mcp/git.py` is the only
     module that touches dulwich; `sync` and `install` must not shell out to `git`.
     HTTPS credentials come from `~/.git-credentials`; SSH URLs need the
-    `dulwich[ssh]` extra, which this package does not install.
+    `dulwich[ssh]` extra, which this package does not install. Skill content is never
+    executed; cached checkouts are read-only between updates on POSIX, and the
+    opt-in trust list lives only in the user layer, never in project config.
 17. **Configuration writes go through `manage.py`.**
     `create_skillset`/`edit_skillset`/`delete_skillset`/`add_source`/`remove_source`/
     `add_include`/`remove_include` — CLI verbs, MCP tools and the `Manager` API — are the

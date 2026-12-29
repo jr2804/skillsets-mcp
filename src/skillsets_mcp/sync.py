@@ -12,9 +12,11 @@ from skillsets_mcp.cache import (
     LockEntry,
     LockState,
     content_checksum,
+    protect_checkout,
     read_lock,
     resolve_lock,
     source_dir,
+    thaw_checkout,
     write_lock,
 )
 from skillsets_mcp.errors import SyncError
@@ -37,6 +39,7 @@ def sync_sources(
     lock_path: Path | None = None,
     frozen: bool = False,
     locked: bool = False,
+    offline: bool = False,
 ) -> SyncResult:
     """Clone or update every git source; optional ones that fail are skipped."""
     grouped: dict[tuple[str, str], list[GitSource]] = {}
@@ -51,6 +54,12 @@ def sync_sources(
     skipped: list[tuple[str, str]] = []
     for group in grouped.values():
         primary = group[0]
+        if offline:
+            offline_entries = _offline_entries(group, cache_root, skipped=skipped)
+            for source, entry in offline_entries:
+                commits[source.locator] = entry.commit
+                entries[source.locator] = entry
+            continue
         if locked:
             locked_entries = _locked_entries(group, existing, state, cache_root, selected_lock, skipped=skipped)
             for source, entry in locked_entries:
@@ -77,6 +86,8 @@ def sync_sources(
         for source in group:
             commits[source.locator] = commit
             entries[source.locator] = LockEntry(url=source.url, ref=source.ref or "", commit=commit, checksum=checksum)
+    if offline:
+        return SyncResult(commits=dict(commits), skipped=tuple(skipped), lock=None)
     if locked or frozen:
         return SyncResult(commits=dict(commits), skipped=tuple(skipped), lock=selected_lock if selected_lock.exists() else None)
     lock = write_lock(cache_root, entries, path=selected_lock) if entries else None
@@ -84,6 +95,30 @@ def sync_sources(
     if derived.exists():
         shutil.rmtree(derived, ignore_errors=True)
     return SyncResult(commits=dict(commits), skipped=tuple(skipped), lock=lock)
+
+
+def _offline_entries(
+    group: list[GitSource],
+    cache_root: Path,
+    *,
+    skipped: list[tuple[str, str]],
+) -> list[tuple[GitSource, LockEntry]]:
+    found: list[tuple[GitSource, LockEntry]] = []
+    for source in group:
+        target = source_dir(cache_root, source)
+        if not (target / ".git").is_dir():
+            message = f"offline: cache is missing {source.locator!r} — run skillsets-mcp sync when online"
+            if source.optional:
+                skipped.append((source.locator, message))
+                continue
+            raise SyncError(message)
+        try:
+            commit = git.head(target)
+            checksum = content_checksum(target)
+        except (git.GitError, OSError) as exc:
+            raise SyncError(f"cannot read {target}: {exc}") from exc
+        found.append((source, LockEntry(url=source.url, ref=source.ref or "", commit=commit, checksum=checksum)))
+    return found
 
 
 def _locked_entries(
@@ -145,7 +180,7 @@ def _frozen_entries(
     return found
 
 
-def ensure_cached(source: GitSource, target: Path, *, lock_state: LockState | None = None) -> None:
+def ensure_cached(source: GitSource, target: Path, *, lock_state: LockState | None = None, offline: bool = False) -> None:
     """Clone ``source`` into ``target`` unless a checkout is already there.
 
     ``serve`` and ``catalog`` call this so a machine with an empty cache works
@@ -154,12 +189,14 @@ def ensure_cached(source: GitSource, target: Path, *, lock_state: LockState | No
     what updates checkouts and records the commits in ``skills.lock.toml``.
     In locked mode a missing checkout is not cloned; resolution reports the
     missing cache entry instead. A non-locked cold cache with a lock file clones
-    the locked commit rather than the current tip.
+    the locked commit rather than the current tip. Offline mode never clones.
     """
     if (target / ".git").is_dir():
         return
     if lock_state is not None and lock_state.locked:
         return
+    if offline:
+        raise SyncError(f"offline: cache is missing {source.locator!r} — run skillsets-mcp sync when online")
     entry = lock_state.entries.get(source.locator) if lock_state is not None else None
     if entry is not None:
         _clone_at(source, target, entry.commit)
@@ -176,9 +213,12 @@ def _checkout_at(source: GitSource, target: Path, commit: str) -> str:
     try:
         if git.head(target) == commit:
             return commit
-        return git.update(target, ref=commit)
+        thaw_checkout(target)
+        updated = git.update(target, ref=commit)
     except git.GitError as exc:
         raise SyncError(f"cannot fetch {source.url}: {exc} (cache entry {target}; remove it and run sync again)") from exc
+    protect_checkout(target)
+    return updated
 
 
 def _clone_at(source: GitSource, target: Path, commit: str) -> None:
@@ -189,6 +229,7 @@ def _clone_at(source: GitSource, target: Path, commit: str) -> None:
     except git.GitError as exc:
         shutil.rmtree(target, ignore_errors=True)
         raise SyncError(f"cannot clone {source.url}: {exc}") from exc
+    protect_checkout(target)
 
 
 def materialise(source: GitSource, target: Path) -> str:
@@ -199,10 +240,14 @@ def materialise(source: GitSource, target: Path) -> str:
     try:
         if created:
             git.clone(source.url, target, ref=source.ref)
-            return git.head(target)
-        return git.update(target, ref=source.ref)
+            commit = git.head(target)
+        else:
+            thaw_checkout(target)
+            commit = git.update(target, ref=source.ref)
     except git.GitError as exc:
         if created:
             shutil.rmtree(target, ignore_errors=True)
             raise SyncError(f"cannot clone {source.url}: {exc}") from exc
         raise SyncError(f"cannot fetch {source.url}: {exc} (cache entry {target}; remove it and run sync again)") from exc
+    protect_checkout(target)
+    return commit

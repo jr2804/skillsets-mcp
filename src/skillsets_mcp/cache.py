@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ from skillsets_mcp.sources import GitSource
 CACHE_ENV = "SKILLSETS_CACHE"
 LOCK_ENV = "SKILLSETS_LOCK"
 LOCKED_ENV = "SKILLSETS_LOCKED"
+OFFLINE_ENV = "SKILLSETS_OFFLINE"
 LOCK_NAME = "skills.lock.toml"
 DEFAULT_CACHE_DIR = Path(".cache") / "skillsets"
 _CHECKSUM = re.compile(r"sha256:[0-9a-f]{64}")
@@ -101,6 +103,44 @@ def is_locked(flag: bool = False) -> bool:
         return True
     raw = os.environ.get(LOCKED_ENV, "").strip().lower()
     return raw not in {"", "0", "false", "no", "off"}
+
+
+def is_offline(flag: bool = False) -> bool:
+    """Whether offline mode is on via ``--offline`` or ``SKILLSETS_OFFLINE``."""
+    if flag:
+        return True
+    raw = os.environ.get(OFFLINE_ENV, "").strip().lower()
+    return raw not in {"", "0", "false", "no", "off"}
+
+
+def protect_checkout(root: Path) -> None:
+    """Clear write permission on every file of a checkout outside ``.git`` on POSIX."""
+    if os.name != "posix":
+        return
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [name for name in dirnames if name != ".git"]
+        base = Path(dirpath)
+        for name in filenames:
+            path = base / name
+            if path.is_symlink():
+                continue
+            mode = path.stat().st_mode
+            path.chmod(mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+
+
+def thaw_checkout(root: Path) -> None:
+    """Restore owner write permission on every file of a checkout on POSIX."""
+    if os.name != "posix":
+        return
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [name for name in dirnames if name != ".git"]
+        base = Path(dirpath)
+        for name in filenames:
+            path = base / name
+            if path.is_symlink():
+                continue
+            mode = path.stat().st_mode
+            path.chmod(mode | stat.S_IWUSR)
 
 
 def source_dir(cache_root: Path, source: GitSource) -> Path:

@@ -30,6 +30,15 @@ FrozenOption = Annotated[
     bool,
     Parameter(name="--frozen", help="Sync to the locked commits and refuse if the lock would change or an entry is missing."),
 ]
+OfflineOption = Annotated[
+    bool,
+    Parameter(name="--offline", help="Never fetch or clone; use only sync'ed checkouts (or SKILLSETS_OFFLINE=1)."),
+]
+TrustedOnlyOption = Annotated[
+    bool,
+    Parameter(name="--trusted-only", help="Refuse sources not allowed by ~/.config/skillsets/trust.toml (or SKILLSETS_TRUSTED_ONLY=1)."),
+]
+TrustPathOption = Annotated[bool, Parameter(name="--path", help="Treat the entry as a local path root rather than a git pattern.")]
 SkillsetOption = Annotated[
     str | None,
     Parameter(name="--skillset", help="Skillset to serve or list; defaults to the only declared one."),

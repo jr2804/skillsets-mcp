@@ -106,10 +106,11 @@ def load_configuration(
     cwd: Path | None = None,
     home: Path | None = None,
     lock: LockState | None = None,
+    offline: bool = False,
 ) -> Config:
     """Load local files and cached remote declaration sources into one configuration."""
     entries = config_entries(option, cwd=cwd, home=home)
-    return load_config(config_files(entries, cache_root, lock=lock))
+    return load_config(config_files(entries, cache_root, lock=lock, offline=offline))
 
 
 def config_entries(
@@ -159,6 +160,7 @@ def config_files(
     cache_root: Path,
     *,
     lock: LockState | None = None,
+    offline: bool = False,
 ) -> list[Path]:
     """Expand every remote declaration source from the cache; local files pass through."""
     files: list[Path] = []
@@ -166,7 +168,7 @@ def config_files(
         if isinstance(entry, Path):
             files.append(entry)
         else:
-            files.extend(remote_config_files(entry, cache_root, lock=lock))
+            files.extend(remote_config_files(entry, cache_root, lock=lock, offline=offline))
     return files
 
 
@@ -175,6 +177,7 @@ def remote_config_files(
     cache_root: Path,
     *,
     lock: LockState | None = None,
+    offline: bool = False,
 ) -> tuple[Path, ...]:
     """The declaration files of one remote repository, read from the cache only."""
     if lock is not None:
@@ -183,6 +186,8 @@ def remote_config_files(
             raise ConfigError(f"source {source.locator!r} {problem}")
     target = source_dir(cache_root, source)
     if not (target / ".git").is_dir():
+        if offline:
+            raise ConfigError(f"offline: cache is missing {source.locator!r} — run skillsets-mcp sync when online")
         raise ConfigError(f"source {source.locator!r} is not synced — run skillsets-mcp sync")
     files = declaration.source_files(target, subdir=source.subdir, from_root=source.from_root, include_local=False)
     if not files:

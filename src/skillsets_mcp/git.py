@@ -169,6 +169,16 @@ def repo_root(path: Path) -> Path | None:
         repo.close()
 
 
+def submodule_paths(root: Path) -> tuple[str, ...]:
+    """Gitlink (submodule) paths recorded in the index of the repository at ``root``."""
+    try:
+        with Repo(str(root)) as repo:
+            index = repo.open_index()
+            return tuple(sorted(path.decode("utf-8", "replace") for path, entry in index.items() if getattr(entry, "mode", 0) == 0o160000))
+    except Exception as exc:
+        raise GitError(_message(exc)) from exc
+
+
 def is_sha(ref: str) -> bool:
     """Whether 'ref' is a full commit id."""
     return bool(_SHA.match(ref))

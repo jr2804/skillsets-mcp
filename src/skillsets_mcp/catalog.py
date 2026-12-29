@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastmcp import Skill
 
-from skillsets_mcp import declaration
+from skillsets_mcp import declaration, git
 from skillsets_mcp.cache import LockState, source_dir
 from skillsets_mcp.config import Config, Skillset, load_config
 from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError
@@ -26,6 +26,11 @@ from skillsets_mcp.sources import (
 
 SKILL_FILE = "SKILL.md"
 MAX_DEPTH = 3
+MAX_SCAN_ENTRIES = 1024
+MAX_SKILL_ENTRIES = 1024
+MAX_SKILL_FILE_BYTES = 1024 * 1024
+MAX_SKILL_BYTES = 5 * 1024 * 1024
+_MISSING_GIT = "is not synced — run skillsets-mcp sync"
 
 
 @dataclass(frozen=True)
@@ -54,12 +59,13 @@ def resolve_skillset(
     name: str | None = None,
     *,
     lock: LockState | None = None,
+    offline: bool = False,
 ) -> Resolution:
     """Resolve the skillset to serve (``name`` or the default), in expansion order."""
     skillset = config.select(name)
     reports: list[SourceReport] = []
     for included in expand_skillsets(config.skillsets, [skillset.name]):
-        reports.extend(_resolve_sources(included, cache_root, stack=(), lock=lock))
+        reports.extend(_resolve_sources(included, cache_root, stack=(), lock=lock, offline=offline))
     merged = merge_reports(reports)
     if not merged:
         hint = " — run skillsets-mcp sync" if any(isinstance(report.source, GitSource) for report in reports) else ""
@@ -67,9 +73,15 @@ def resolve_skillset(
     return Resolution(skillset=skillset, sources=tuple(reports), skills=tuple(merged.values()))
 
 
-def resolve_sources(skillset: Skillset, cache_root: Path, *, lock: LockState | None = None) -> list[SourceReport]:
+def resolve_sources(
+    skillset: Skillset,
+    cache_root: Path,
+    *,
+    lock: LockState | None = None,
+    offline: bool = False,
+) -> list[SourceReport]:
     """Resolve the sources one skillset declares itself, in declaration order."""
-    return _resolve_sources(skillset, cache_root, stack=(), lock=lock)
+    return _resolve_sources(skillset, cache_root, stack=(), lock=lock, offline=offline)
 
 
 def declaration_files(source: SkillSource, cache_root: Path, *, base: Path | None = None) -> tuple[Path, ...]:
@@ -128,19 +140,20 @@ def _resolve_sources(
     *,
     stack: tuple[str, ...],
     lock: LockState | None = None,
+    offline: bool = False,
 ) -> list[SourceReport]:
     reports: list[SourceReport] = []
     for source in skillset.sources:
         if source.kind == "skillsets":
             try:
-                reports.extend(_resolve_skillset_source(skillset, source, cache_root, stack=stack, lock=lock))
+                reports.extend(_resolve_skillset_source(skillset, source, cache_root, stack=stack, lock=lock, offline=offline))
             except SkillsetsError as exc:
                 if not source.optional:
                     raise
                 reports.append(SourceReport(skillset=skillset.name, source=source, root=None, skipped=str(exc)))
             continue
         try:
-            root, reason = source_root(source, cache_root, base=skillset.base, lock=lock)
+            root, reason = source_root(source, cache_root, base=skillset.base, lock=lock, offline=offline)
             if root is None:
                 reports.append(SourceReport(skillset=skillset.name, source=source, root=None, skipped=reason))
                 continue
@@ -168,12 +181,13 @@ def filter_skills(skills: Sequence[Skill], source: SkillSource) -> list[Skill]:
     return selected
 
 
-def source_root(
+def source_root(  # noqa: PLR0911
     source: SkillSource,
     cache_root: Path,
     *,
     base: Path | None = None,
     lock: LockState | None = None,
+    offline: bool = False,
 ) -> tuple[Path | None, str | None]:
     """The directory holding a source's skills, or ``(None, reason)`` when an optional one is unavailable.
 
@@ -201,7 +215,9 @@ def source_root(
             return _unavailable(source, problem)
     target = source_dir(cache_root, source)
     if not (target / ".git").is_dir():
-        return _unavailable(source, "is not synced — run skillsets-mcp sync")
+        if offline:
+            return _unavailable(source, "", offline=True)
+        return _unavailable(source, _MISSING_GIT)
     if source.kind == "skillsets":
         base_dir, display = target, source.subdir
     else:
@@ -226,6 +242,7 @@ def _resolve_skillset_source(
     *,
     stack: tuple[str, ...],
     lock: LockState | None = None,
+    offline: bool = False,
 ) -> list[SourceReport]:
     """Resolve the remote skillsets a ``kind = "skillsets"`` source selects."""
     if source.locator in stack:
@@ -247,7 +264,7 @@ def _resolve_skillset_source(
     else:
         checkout = source_dir(cache_root, source)
         if not (checkout / ".git").is_dir():
-            _root, reason = _unavailable(source, "is not synced — run skillsets-mcp sync")
+            _root, reason = _unavailable(source, "", offline=True) if offline else _unavailable(source, _MISSING_GIT)
             return [SourceReport(skillset=skillset.name, source=source, root=None, skipped=reason)]
     files = _declaration_files(source, checkout)
     if not files:
@@ -266,7 +283,7 @@ def _resolve_skillset_source(
     nested: list[SourceReport] = []
     next_stack = (*stack, source.locator)
     for item in expand_skillsets(remote.skillsets, selected):
-        nested.extend(_resolve_sources(item, cache_root, stack=next_stack, lock=lock))
+        nested.extend(_resolve_sources(item, cache_root, stack=next_stack, lock=lock, offline=offline))
     return nested
 
 
@@ -295,7 +312,9 @@ def discover_skills(
     base: Path | None = None,
 ) -> list[Skill]:
     """The skills of one source: the root itself, or a container scanned up to three levels."""
-    directories = _skill_directories(root)
+    directories = _skill_directories(root, source)
+    for directory in directories:
+        _validate_skill(directory, root, source)
     if source is None or not has_shaping(source):
         return [_load(path) for path in directories]
     if cache_root is None:
@@ -306,23 +325,96 @@ def discover_skills(
     return [_load_shaped(path, source) for path in shaped]
 
 
-def _skill_directories(root: Path) -> list[Path]:
+def _source_label(source: SkillSource | None, root: Path) -> str:
+    return f"source {source.locator!r}" if source is not None else f"source {str(root)!r}"
+
+
+def _within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def _skill_directories(root: Path, source: SkillSource | None = None) -> list[Path]:
     if (root / SKILL_FILE).is_file():
         return [root]
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    label = _source_label(source, root)
+    entries = 0
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         depth = len(Path(dirpath).relative_to(root).parts)
-        dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
+        entries += len(dirnames) + len(filenames)
+        if entries > MAX_SCAN_ENTRIES:
+            raise CatalogError(f"{label} has more than {MAX_SCAN_ENTRIES} entries — limit {MAX_SCAN_ENTRIES} per source scan")
+        base = Path(dirpath)
+        dirnames[:] = sorted(name for name in dirnames if not name.startswith(".") and not (base / name).is_symlink())
         if depth >= MAX_DEPTH:
             dirnames.clear()
         if SKILL_FILE in filenames and depth > 0:
-            found.append(Path(dirpath))
+            found.append(base)
             dirnames.clear()
     found.sort(key=lambda path: (len(path.relative_to(root).parts), str(path.relative_to(root)).lower()))
     return found
 
 
-def _unavailable(source: SkillSource, reason: str) -> tuple[None, str]:
+def _validate_skill(path: Path, root: Path, source: SkillSource | None) -> None:
+    label = _source_label(source, root)
+    if not _within(path, root):
+        raise CatalogError(f"{label}: skill directory {str(path)!r} escapes the source root")
+    submodules = tuple(link for link in _submodules(root) if _within(link, root))
+    entries = 0
+    total = 0
+    stack: list[tuple[Path, str]] = [(path, "")]
+    while stack:
+        current, relative = stack.pop()
+        try:
+            children = sorted(os.scandir(current), key=lambda entry: entry.name)
+        except OSError as exc:
+            raise CatalogError(f"{label}: cannot read skill directory {str(current)!r}: {exc}") from exc
+        for entry in children:
+            entries += 1
+            if entries > MAX_SKILL_ENTRIES:
+                raise CatalogError(f"{label}: skill {path.name!r} has more than {MAX_SKILL_ENTRIES} entries — limit {MAX_SKILL_ENTRIES}")
+            child = Path(entry.path)
+            name = f"{relative}/{entry.name}" if relative else entry.name
+            for linked in submodules:
+                if _within(child, linked):
+                    raise CatalogError(f"{label}: submodule/gitlink {linked.relative_to(root.resolve()).as_posix()!r} is not supported")
+            if entry.is_symlink():
+                if not _within(child, root):
+                    raise CatalogError(f"{label}: symlink {name!r} points outside the source root")
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                stack.append((child, name))
+                continue
+            if entry.is_file(follow_symlinks=False):
+                size = entry.stat(follow_symlinks=False).st_size
+                if size > MAX_SKILL_FILE_BYTES:
+                    raise CatalogError(f"{label}: file {name!r} is {size} bytes — limit {MAX_SKILL_FILE_BYTES} bytes per file")
+                total += size
+                if total > MAX_SKILL_BYTES:
+                    raise CatalogError(f"{label}: total size {total} bytes — limit {MAX_SKILL_BYTES} bytes per skill")
+
+
+def _submodules(root: Path) -> tuple[Path, ...]:
+    repo = git.repo_root(root)
+    if repo is None:
+        return ()
+    try:
+        paths = git.submodule_paths(repo)
+    except git.GitError:
+        return ()
+    return tuple(repo / item for item in paths)
+
+
+def _unavailable(source: SkillSource, reason: str, *, offline: bool = False) -> tuple[None, str]:
+    if offline:
+        message = f"offline: cache is missing {source.locator!r} — run skillsets-mcp sync when online"
+        if source.optional:
+            return None, message
+        raise CatalogError(message)
     if source.optional:
         return None, reason
     raise CatalogError(f"source {source.locator!r} {reason}")

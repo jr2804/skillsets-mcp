@@ -11,8 +11,9 @@ from typing import cast
 
 from skillsets_mcp import declaration, manage
 from skillsets_mcp import install as installer
+from skillsets_mcp import trust as trustlist
 from skillsets_mcp import validate as validator
-from skillsets_mcp.cache import LockState, is_locked, read_lock, resolve_cache, resolve_lock, source_dir
+from skillsets_mcp.cache import LockState, is_locked, is_offline, read_lock, resolve_cache, resolve_lock, source_dir
 from skillsets_mcp.catalog import (
     SourceReport,
     declaration_files,
@@ -25,7 +26,7 @@ from skillsets_mcp.cli import args
 from skillsets_mcp.config import Config, Skillset, config_entries, config_files, config_paths, load_config, load_configuration
 from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError, SyncError
 from skillsets_mcp.server import build_server
-from skillsets_mcp.sources import GitSource, SkillSource, is_selected
+from skillsets_mcp.sources import GitSource, LocalSource, SkillSource, is_selected, parse_source
 from skillsets_mcp.sync import ensure_cached, materialise, sync_sources
 
 #: How every unsynced-source refusal ends; the one phrase ``sync`` can actually fix.
@@ -39,14 +40,18 @@ def catalog(
     skillset: args.SkillsetOption = None,
     lock: args.LockOption = None,
     locked: args.LockedOption = False,
+    offline: args.OfflineOption = False,
+    trusted_only: args.TrustedOnlyOption = False,
     json_: args.JsonOption = False,
 ) -> None:
     """List the skills one skillset serves."""
+    offline = is_offline(offline)
     try:
         cache_root = resolve_cache(cache)
         lock_state = _lock_state(cache_root, lock, locked)
-        loaded = _bootstrap(config, cache_root, skillset, lock_state=lock_state)
-        resolution = resolve_skillset(loaded, cache_root, skillset, lock=lock_state)
+        trust = trustlist.read_trust() if trustlist.is_trusted_only(trusted_only) else None
+        loaded = _bootstrap(config, cache_root, skillset, lock_state=lock_state, offline=offline, trust=trust)
+        resolution = resolve_skillset(loaded, cache_root, skillset, lock=lock_state, offline=offline)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     if json_:
@@ -80,13 +85,19 @@ def check(
     cache: args.CacheOption = None,
     lock: args.LockOption = None,
     locked: args.LockedOption = False,
+    offline: args.OfflineOption = False,
+    trusted_only: args.TrustedOnlyOption = False,
     json_: args.JsonOption = False,
 ) -> None:
     """Resolve every skillset, reporting drift."""
+    offline = is_offline(offline)
     try:
         cache_root = resolve_cache(cache)
         lock_state = _lock_state(cache_root, lock, locked)
-        loaded = load_configuration(config, cache_root=cache_root, lock=lock_state)
+        trust = trustlist.read_trust() if trustlist.is_trusted_only(trusted_only) else None
+        loaded = load_configuration(config, cache_root=cache_root, lock=lock_state, offline=offline)
+        if trust is not None:
+            _enforce_trust_tree(loaded, cache_root, trust)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     if not json_:
@@ -110,7 +121,7 @@ def check(
         rows.append(row)
         by_name[name] = row
         try:
-            own = resolve_sources(skillset, cache_root, lock=lock_state)
+            own = resolve_sources(skillset, cache_root, lock=lock_state, offline=offline)
         except SkillsetsError as exc:
             problems.append(str(exc))
             cast_row_problems(row).append(str(exc))
@@ -500,6 +511,42 @@ def remove_include(
     )
 
 
+def trust_add(entry: str, *, path: args.TrustPathOption = False) -> None:
+    """Allow a git locator pattern or local path root under --trusted-only."""
+    try:
+        trustlist.add_trust(entry, path=path)
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    kind = "path root" if path else "git pattern"
+    print(f"trusted {kind} {entry!r}")
+
+
+def trust_remove(entry: str, *, path: args.TrustPathOption = False) -> None:
+    """Remove an entry from the user trust list."""
+    try:
+        trustlist.remove_trust(entry, path=path)
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    kind = "path root" if path else "git pattern"
+    print(f"removed trusted {kind} {entry!r}")
+
+
+def trust_list() -> None:
+    """List the user trust list."""
+    try:
+        policy = trustlist.read_trust()
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    print(policy.path or trustlist.trust_path())
+    if not policy.git and not policy.paths:
+        print("no trusted sources")
+        return
+    for pattern in policy.git:
+        print(f"  git  {pattern}")
+    for root in policy.paths:
+        print(f"  path {root}")
+
+
 def _show_change(change: manage.Change, *, done: str, would: str, dry_run: bool) -> None:
     """Print the outcome, or for a dry run the one-line summary and unified diff."""
     if dry_run:
@@ -574,28 +621,54 @@ def sync(
     lock: args.LockOption = None,
     locked: args.LockedOption = False,
     frozen: args.FrozenOption = False,
+    offline: args.OfflineOption = False,
+    trusted_only: args.TrustedOnlyOption = False,
     json_: args.JsonOption = False,
 ) -> None:
     """Clone or update every git source of the configuration."""
+    offline = is_offline(offline)
     try:
         cache_root = resolve_cache(cache)
         lock_path = resolve_lock(cache_root, lock)
         required = is_locked(locked)
         entries = config_entries(config)
         remote = [entry for entry in entries if isinstance(entry, GitSource)]
+        trust = trustlist.read_trust() if trustlist.is_trusted_only(trusted_only) else None
+        roots = trustlist.allowed_roots([entry for entry in entries if isinstance(entry, Path)])
+        if trust is not None:
+            for entry in remote:
+                trustlist.require_source(entry, policy=trust, extra_roots=roots)
         if frozen or required:
             if not lock_path.exists():
                 raise ConfigError(f"lock file {lock_path} does not exist — run skillsets-mcp sync")
             lock_state: LockState | None = LockState(entries=read_lock(cache_root, path=lock_path), locked=True, path=lock_path)
-            if remote:
+            if remote and not offline:
                 sync_sources(remote, cache_root, lock_path=lock_path, frozen=frozen, locked=required)
         else:
             lock_state = None
-            for source in remote:
-                materialise(source, source_dir(cache_root, source))
-        loaded = load_config(config_files(entries, cache_root, lock=lock_state))
-        sources = _configuration_sources(loaded, cache_root, lock_path=lock_path, frozen=frozen, locked=required)
-        result = sync_sources([*remote, *sources], cache_root, lock_path=lock_path, frozen=frozen, locked=required)
+            if not offline:
+                for source in remote:
+                    materialise(source, source_dir(cache_root, source))
+        loaded = load_config(config_files(entries, cache_root, lock=lock_state, offline=offline))
+        sources = _configuration_sources(
+            loaded,
+            cache_root,
+            lock_path=lock_path,
+            frozen=frozen,
+            locked=required,
+            lock_state=lock_state,
+            offline=offline,
+            trust=trust,
+            roots=roots,
+        )
+        result = sync_sources(
+            [*remote, *sources],
+            cache_root,
+            lock_path=lock_path,
+            frozen=frozen,
+            locked=required,
+            offline=offline,
+        )
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     if json_:
@@ -624,6 +697,9 @@ def _configuration_sources(
     frozen: bool = False,
     locked: bool = False,
     lock_state: LockState | None = None,
+    offline: bool = False,
+    trust: trustlist.TrustPolicy | None = None,
+    roots: Sequence[Path] = (),
 ) -> list[SkillSource]:
     """Every source reachable from the configuration, descending into remote skillsets."""
     collected: list[SkillSource] = []
@@ -631,6 +707,8 @@ def _configuration_sources(
     seen: set[tuple[str, str]] = set()
     while queue:
         base, source = queue.pop(0)
+        if trust is not None:
+            trustlist.require_source(source, policy=trust, base=base, extra_roots=roots)
         collected.append(source)
         if source.kind != "skillsets":
             continue
@@ -639,7 +717,7 @@ def _configuration_sources(
             continue
         seen.add(key)
         if isinstance(source, GitSource):
-            if locked:
+            if locked or (frozen and offline):
                 state = lock_state or _lock_state(cache_root, lock_path, True)
                 problem = state.problem(source, cache_root)
                 if problem is not None:
@@ -650,6 +728,11 @@ def _configuration_sources(
                 result = sync_sources([source], cache_root, lock_path=lock_path, frozen=True)
                 if source.locator not in result.commits:
                     continue
+            elif offline:
+                if not (source_dir(cache_root, source) / ".git").is_dir():
+                    if source.optional:
+                        continue
+                    raise SyncError(f"offline: cache is missing {source.locator!r} — run skillsets-mcp sync when online")
             else:
                 try:
                     materialise(source, source_dir(cache_root, source))
@@ -679,6 +762,8 @@ def install(
     skillset: args.SkillsetOption = None,
     namespace: args.NamespaceOption = None,
     list_: args.ListOption = False,
+    offline: args.OfflineOption = False,
+    trusted_only: args.TrustedOnlyOption = False,
     json_: args.JsonOption = False,
 ) -> None:
     """Install the skillsets a repository declares into the discovery directory.
@@ -688,9 +773,18 @@ def install(
     """
     if json_ and not list_:
         raise _fail(ConfigError("--json only applies to --list — pass them together"))
+    offline = is_offline(offline)
     try:
+        trust = _install_trust(repo, trusted_only)
+        if offline and not Path(repo).expanduser().is_dir():
+            raise ConfigError("offline: install cannot fetch a remote repository — use a local checkout or install when online")
         found = installer.probe(repo, ref=ref)
         cache_root = resolve_cache(None)
+        if trust is not None:
+            local_repo = Path(repo).expanduser()
+            extra = [local_repo] if local_repo.is_dir() else []
+            roots = trustlist.allowed_roots([*found.config_files, *extra])
+            _enforce_trust_tree(found.config, cache_root, trust, extra_roots=roots, files=found.config_files)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     try:
@@ -733,6 +827,23 @@ def install(
             print(line)
     finally:
         _release(found)
+
+
+def _install_trust(repo: str, trusted_only: bool) -> trustlist.TrustPolicy | None:
+    trust = trustlist.read_trust() if trustlist.is_trusted_only(trusted_only) else None
+    if trust is None:
+        return None
+    candidate = Path(repo).expanduser()
+    if candidate.is_dir():
+        trustlist.require_source(
+            LocalSource(path=candidate, locator=str(candidate), kind="skillsets"),
+            policy=trust,
+        )
+    else:
+        parsed = parse_source(repo, where="install", default_kind="skillsets")
+        if isinstance(parsed, GitSource):
+            trustlist.require_source(parsed, policy=trust)
+    return trust
 
 
 def _release(found: installer.Probe) -> None:
@@ -821,16 +932,20 @@ def serve(
     skillset: args.SkillsetOption = None,
     lock: args.LockOption = None,
     locked: args.LockedOption = False,
+    offline: args.OfflineOption = False,
+    trusted_only: args.TrustedOnlyOption = False,
     transport: args.Transport = "stdio",
     host: args.Host = "127.0.0.1",
     port: args.Port = 8000,
 ) -> None:
     """Serve one skillset over stdio or http."""
+    offline = is_offline(offline)
     try:
         cache_root = resolve_cache(cache)
         lock_state = _lock_state(cache_root, lock, locked)
-        loaded = _bootstrap(config, cache_root, skillset, lock_state=lock_state)
-        resolution = resolve_skillset(loaded, cache_root, skillset, lock=lock_state)
+        trust = trustlist.read_trust() if trustlist.is_trusted_only(trusted_only) else None
+        loaded = _bootstrap(config, cache_root, skillset, lock_state=lock_state, offline=offline, trust=trust)
+        resolution = resolve_skillset(loaded, cache_root, skillset, lock=lock_state, offline=offline)
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     _warn_shadowed(loaded)
@@ -842,10 +957,11 @@ def serve(
         manager=manage.Manager(),
         reload=lambda: list(
             resolve_skillset(
-                _bootstrap(config, cache_root, served, lock_state=lock_state),
+                _bootstrap(config, cache_root, served, lock_state=lock_state, offline=offline, trust=trust),
                 cache_root,
                 served,
                 lock=lock_state,
+                offline=offline,
             ).skills
         ),
     )
@@ -873,6 +989,8 @@ def _bootstrap(
     skillset: str | None,
     *,
     lock_state: LockState | None = None,
+    offline: bool = False,
+    trust: trustlist.TrustPolicy | None = None,
 ) -> Config:
     """Load the configuration, cloning the checkouts the chosen skillset needs and the cache lacks.
 
@@ -883,20 +1001,32 @@ def _bootstrap(
     writes ``skills.lock.toml``.
     """
     entries = config_entries(config)
+    roots = trustlist.allowed_roots([entry for entry in entries if isinstance(entry, Path)])
     for entry in entries:
         if isinstance(entry, GitSource):
-            ensure_cached(entry, source_dir(cache_root, entry), lock_state=lock_state)
-    loaded = load_config(config_files(entries, cache_root, lock=lock_state))
-    _ensure_closure(loaded, cache_root, skillset, lock_state=lock_state)
+            if trust is not None:
+                trustlist.require_source(entry, policy=trust, extra_roots=roots)
+            ensure_cached(entry, source_dir(cache_root, entry), lock_state=lock_state, offline=offline)
+    loaded = load_config(config_files(entries, cache_root, lock=lock_state, offline=offline))
+    _ensure_closure(loaded, cache_root, skillset, lock_state=lock_state, offline=offline, trust=trust, roots=roots)
     return loaded
 
 
-def _ensure_closure(loaded: Config, cache_root: Path, skillset: str | None, *, lock_state: LockState | None = None) -> None:
+def _ensure_closure(
+    loaded: Config,
+    cache_root: Path,
+    skillset: str | None,
+    *,
+    lock_state: LockState | None = None,
+    offline: bool = False,
+    trust: trustlist.TrustPolicy | None = None,
+    roots: Sequence[Path] = (),
+) -> None:
     """Clone every repository the chosen skillset reads that the cache does not hold."""
     name = loaded.select(skillset).name
     for item in expand_skillsets(loaded.skillsets, [name]):
         for source in item.sources:
-            _ensure_source(item, source, cache_root, stack=(), lock_state=lock_state)
+            _ensure_source(item, source, cache_root, stack=(), lock_state=lock_state, offline=offline, trust=trust, roots=roots)
 
 
 def _ensure_source(
@@ -906,6 +1036,9 @@ def _ensure_source(
     *,
     stack: tuple[str, ...],
     lock_state: LockState | None = None,
+    offline: bool = False,
+    trust: trustlist.TrustPolicy | None = None,
+    roots: Sequence[Path] = (),
 ) -> None:
     """Clone ``source`` when it is missing, then descend into a remote declaration it names.
 
@@ -913,10 +1046,12 @@ def _ensure_source(
     is left to the resolver, which reports it with the right message; this pass
     only fills the cache so there is something to read.
     """
+    if trust is not None:
+        trustlist.require_source(source, policy=trust, base=skillset.base, extra_roots=roots)
     if isinstance(source, GitSource):
         if lock_state is not None and lock_state.problem(source, cache_root) is not None:
             return
-        ensure_cached(source, source_dir(cache_root, source), lock_state=lock_state)
+        ensure_cached(source, source_dir(cache_root, source), lock_state=lock_state, offline=offline)
     if source.kind != "skillsets" or source.locator in stack:
         return
     files = declaration_files(source, cache_root, base=skillset.base)
@@ -929,7 +1064,50 @@ def _ensure_source(
     selected = [name for name in sorted(remote.skillsets) if is_selected(name, source.select, source.exclude)]
     for item in expand_skillsets(remote.skillsets, selected):
         for nested in item.sources:
-            _ensure_source(item, nested, cache_root, stack=(*stack, source.locator), lock_state=lock_state)
+            _ensure_source(
+                item,
+                nested,
+                cache_root,
+                stack=(*stack, source.locator),
+                lock_state=lock_state,
+                offline=offline,
+                trust=trust,
+                roots=roots,
+            )
+
+
+def _enforce_trust_tree(
+    loaded: Config,
+    cache_root: Path,
+    trust: trustlist.TrustPolicy,
+    *,
+    extra_roots: Sequence[Path] = (),
+    files: Sequence[Path] = (),
+) -> None:
+    """Refuse any source reachable from ``loaded`` that the trust policy does not allow."""
+    roots = (*extra_roots, *trustlist.allowed_roots(files or loaded.files))
+    seen: set[tuple[str, str]] = set()
+
+    def walk(config: Config) -> None:
+        for skillset in config.skillsets.values():
+            for source in skillset.sources:
+                trustlist.require_source(source, policy=trust, base=skillset.base, extra_roots=roots)
+                if source.kind != "skillsets":
+                    continue
+                key = (source.locator, str(skillset.base))
+                if key in seen:
+                    continue
+                seen.add(key)
+                remote_files = declaration_files(source, cache_root, base=skillset.base)
+                if not remote_files:
+                    continue
+                try:
+                    remote = load_config(remote_files)
+                except ConfigError:
+                    continue
+                walk(remote)
+
+    walk(loaded)
 
 
 def _needs_sync(config: Config, names: Sequence[str], *, cache_root: Path) -> bool:
