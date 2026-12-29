@@ -41,6 +41,7 @@ class SourceReport:
     source: SkillSource
     root: Path | None
     skills: tuple[Skill, ...] = ()
+    directories: tuple[Path, ...] = ()
     skipped: str | None = None
 
 
@@ -115,6 +116,37 @@ def merge_reports(reports: Sequence[SourceReport]) -> dict[str, Skill]:
     return merged
 
 
+def filter_skills(skills: Sequence[Skill], source: SkillSource) -> list[Skill]:
+    """Apply a source's ``select`` and ``exclude`` patterns to the discovered skill names."""
+    selected = [skill for skill in skills if is_selected(skill.name, source.select, source.exclude)]
+    if not selected and (source.select or source.exclude):
+        _no_match(source)
+    return selected
+
+
+def discover_skills(
+    root: Path,
+    *,
+    source: SkillSource | None = None,
+    cache_root: Path | None = None,
+    base: Path | None = None,
+) -> list[Skill]:
+    """The skills of one source: the root itself, or a container scanned up to three levels."""
+    return load_skill_directories(root, _skill_directories(root, source), source=source, cache_root=cache_root, base=base)
+
+
+def load_skill_directories(
+    root: Path,
+    directories: Sequence[Path],
+    *,
+    source: SkillSource | None = None,
+    cache_root: Path | None = None,
+    base: Path | None = None,
+) -> list[Skill]:
+    """Validate and load skill directories found below ``root``, honouring source shaping."""
+    return [skill for skill, _ in load_skill_entries(root, directories, source=source, cache_root=cache_root, base=base)]
+
+
 def expand_skillsets(skillsets: Mapping[str, Skillset], names: Sequence[str]) -> list[Skillset]:
     """Expand includes: included skillsets first, then the skillset, each once."""
     expanded: list[Skillset] = []
@@ -157,8 +189,8 @@ def _resolve_sources(
             if root is None:
                 reports.append(SourceReport(skillset=skillset.name, source=source, root=None, skipped=reason))
                 continue
-            found = filter_skills(
-                discover_skills(root, source=source, cache_root=cache_root, base=skillset.base),
+            entries = filter_skill_entries(
+                discover_skill_entries(root, source=source, cache_root=cache_root, base=skillset.base),
                 source,
             )
         except CatalogError as exc:
@@ -166,19 +198,31 @@ def _resolve_sources(
                 raise
             reports.append(SourceReport(skillset=skillset.name, source=source, root=root, skipped=str(exc)))
             continue
-        reports.append(SourceReport(skillset=skillset.name, source=source, root=root, skills=tuple(found)))
+        reports.append(
+            SourceReport(
+                skillset=skillset.name,
+                source=source,
+                root=root,
+                skills=tuple(skill for skill, _ in entries),
+                directories=tuple(directory for _, directory in entries),
+            )
+        )
     return reports
 
 
-def filter_skills(skills: Sequence[Skill], source: SkillSource) -> list[Skill]:
-    """Apply a source's ``select`` and ``exclude`` patterns to the discovered skill names."""
-    selected = [skill for skill in skills if is_selected(skill.name, source.select, source.exclude)]
+def filter_skill_entries(entries: Sequence[tuple[Skill, Path]], source: SkillSource) -> list[tuple[Skill, Path]]:
+    """Filter discovered ``(skill, directory)`` pairs by a source's ``select`` and ``exclude``."""
+    selected = [entry for entry in entries if is_selected(entry[0].name, source.select, source.exclude)]
     if not selected and (source.select or source.exclude):
-        detail = "matched no skills"
-        if source.optional:
-            raise CatalogError(detail)
-        raise CatalogError(f"source {source.locator!r} {detail}")
+        _no_match(source)
     return selected
+
+
+def _no_match(source: SkillSource) -> None:
+    detail = "matched no skills"
+    if source.optional:
+        raise CatalogError(detail)
+    raise CatalogError(f"source {source.locator!r} {detail}")
 
 
 def source_root(  # noqa: PLR0911
@@ -304,37 +348,37 @@ def _declaration_files(source: SkillSource, checkout: Path) -> tuple[Path, ...]:
     )
 
 
-def discover_skills(
+def discover_skill_entries(
     root: Path,
     *,
     source: SkillSource | None = None,
     cache_root: Path | None = None,
     base: Path | None = None,
-) -> list[Skill]:
-    """The skills of one source: the root itself, or a container scanned up to three levels."""
-    return load_skill_directories(root, _skill_directories(root, source), source=source, cache_root=cache_root, base=base)
+) -> list[tuple[Skill, Path]]:
+    """The skills of one source together with the directory each was loaded from."""
+    return load_skill_entries(root, _skill_directories(root, source), source=source, cache_root=cache_root, base=base)
 
 
-def load_skill_directories(
+def load_skill_entries(
     root: Path,
     directories: Sequence[Path],
     *,
     source: SkillSource | None = None,
     cache_root: Path | None = None,
     base: Path | None = None,
-) -> list[Skill]:
-    """Validate and load skill directories found below ``root``, honouring source shaping."""
+) -> list[tuple[Skill, Path]]:
+    """Validate and load skills, returning each with the effective directory (source or derived)."""
     ordered = list(directories)
     for directory in ordered:
         _validate_skill(directory, root, source)
     if source is None or not has_shaping(source):
-        return [_load(path) for path in ordered]
+        return [(_load(path), path) for path in ordered]
     if cache_root is None:
         with tempfile.TemporaryDirectory(prefix="skillsets-derived-") as temporary:
             shaped = shape_skills(source, root, ordered, cache_root=Path(temporary), base=base)
-            return [_load_shaped(path, source) for path in shaped]
+            return [(_load_shaped(path, source), path) for path in shaped]
     shaped = shape_skills(source, root, ordered, cache_root=cache_root, base=base)
-    return [_load_shaped(path, source) for path in shaped]
+    return [(_load_shaped(path, source), path) for path in shaped]
 
 
 def _source_label(source: SkillSource | None, root: Path) -> str:

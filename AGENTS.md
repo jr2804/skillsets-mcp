@@ -156,9 +156,12 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
    model but must not import the server, so the catalog stays testable without one;
    `config.py` is plain policy and imports neither.
 7. **The CLI surface is a contract.** Commands `serve`, `catalog`, `check`,
-   `validate` (alias `validate-skillsets`), `sync`, `install`, `discover`, their option spellings, the discovery order above, `--skillset`,
+   `validate` (alias `validate-skillsets`), `sync`, `install`, `discover`, `link`,
+   `trust-add`/`trust-remove`/`trust-list`, the seven manage verbs, their option
+   spellings, the discovery order above, `--skillset`,
    `--to`/`--pin`/`--ref`/`--list`/`--json`/`--force`/`--namespace`/`--fallback` for `install`,
-   `--all` for `discover` and `add-source`, `--config`/
+   `--all` for `discover` and `add-source`, `--dir`/`--global`/`--prune`/`--copy`/
+   `--symlink`/`--strict` for `link`, `--config`/
    `SKILLSETS_CONFIG`, `--cache`/`SKILLSETS_CACHE`, `--lock`/`SKILLSETS_LOCK`,
    `--locked`/`SKILLSETS_LOCKED`, `--offline`/`SKILLSETS_OFFLINE`,
    `--trusted-only`/`SKILLSETS_TRUSTED_ONLY`, `trust-add`/`trust-remove`/`trust-list`,
@@ -217,6 +220,12 @@ _Always-injected_ — keep minimal. Everything else → `.agents/` files.
     only write path. Every write is validated by loading the merged configuration and
     rolled back on failure; `--scope`/`--file` decide the target file (`target_file`),
     never the caller ad hoc.
+18. **`link` is an opt-in export, not a sync target.** `src/skillsets_mcp/link.py`
+    owns `.skillsets-links.json` and the marked `.git/info/exclude` block; it only
+    touches paths recorded in the manifest whose target/content is unchanged, skips
+    unowned or modified conflicts (`--strict` refuses before changing anything), never
+    edits `.gitignore`, and `unlink` removes only owned entries. The MCP server and
+    `sync` never call it.
 
 ## Child DOX Index
 

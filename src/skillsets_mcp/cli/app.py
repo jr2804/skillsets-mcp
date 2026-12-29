@@ -39,6 +39,7 @@ app.command(commands.remove_include)
 app.command(commands.trust_add)
 app.command(commands.trust_remove)
 app.command(commands.trust_list)
+app.command(commands.link)
 app.register_install_completion_command()
 
 

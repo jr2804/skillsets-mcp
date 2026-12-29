@@ -146,6 +146,27 @@ PatchOption = Annotated[
         help="Unified diff to apply to each skill directory, relative to the declaring config file; repeatable.",
     ),
 ]
+DirOption = Annotated[
+    list[Path] | None,
+    Parameter(
+        name="--dir",
+        help="Target directory for linked skills; repeatable. Defaults to .agents/skills in the project (or ~/.agents/skills with --global).",
+    ),
+]
+GlobalOption = Annotated[
+    bool,
+    Parameter(name="--global", help="Use ~/.agents/skills as the default target when --dir is omitted."),
+]
+PruneOption = Annotated[
+    bool,
+    Parameter(name="--prune", help="Remove untouched entries owned by the link manifest that are no longer in the skillset."),
+]
+CopyOption = Annotated[bool, Parameter(name="--copy", help="Copy skill files instead of creating symlinks.")]
+SymlinkOption = Annotated[bool, Parameter(name="--symlink", help="Create symlinks to each skill directory instead of copying.")]
+StrictOption = Annotated[
+    bool,
+    Parameter(name="--strict", help="Fail without making changes when a target entry conflicts with an unowned file or a modified link."),
+]
 Transport = Annotated[str, Parameter(help="Transport to serve on: stdio or http.")]
 Host = Annotated[str, Parameter(help="Host to bind for the http transport.")]
 Port = Annotated[int, Parameter(help="Port to bind for the http transport.")]

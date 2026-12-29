@@ -346,6 +346,7 @@ it breaks down:
 | Versions | whatever was copied | commits and content digests pinned in `skills.lock.toml` |
 | Overrides | edit the copy | `skillsets.local.toml` |
 | Several hosts | one folder per host | one MCP server, any host |
+| Agent-directory export | manual copies or symlinks | opt-in `link` with a manifest of owned paths |
 
 The subfolder point is the one that bites first. Many skills repositories keep their
 skills under a category (`skills/writing/release-notes`), and a flat loader either
@@ -356,7 +357,8 @@ and discovers the skills wherever they are.
 The copy model also makes alignment hard: a skill fixed in one project does not reach
 the others, and there is no single place to see which version a project uses. With
 skillsets, the repository is the source, the lock file records the commit, and every
-project selects from the same pool.
+project selects from the same pool. A host that cannot consume skills over MCP can
+still use the opt-in `link` export below; the MCP server remains the primary path.
 
 ## Recipes
 
@@ -526,6 +528,33 @@ as their own skillset that *includes* the published name. Redefining the same
 name in a closer file does not add sources — the closest definition replaces
 the published table whole.
 
+### Link skills into an agent's directory
+
+For a host or tool that only reads a skills directory, export one skillset instead of
+pointing it at an MCP server:
+
+```bash
+skillsets-mcp link --skillset writing
+skillsets-mcp link --global --dir ~/.claude/skills --copy
+```
+
+`link` resolves the skillset exactly like `serve` and `catalog` (including `include`,
+`select`/`exclude` and shaping), then symlinks the effective skill directories into
+`.agents/skills` in the project — or `~/.agents/skills` with `--global`, or each
+`--dir` you pass. It uses symlinks on POSIX and copies on Windows; `--copy` and
+`--symlink` force either mode. Copies contain only the skill files, with shaping
+already applied.
+
+It records what it owns in `.skillsets-links.json` beside the skills, with the source
+and a content checksum for each entry. Re-running updates owned links/copies when the
+source or mode changes, leaves unchanged ones alone, and never touches a path it does
+not own: an existing unowned file or link is reported as a conflict and skipped.
+`--prune` removes owned skills no longer in the skillset; `--strict` stops before
+changing anything if any conflict exists. When the target is in a git repository, the
+manifest and owned skill names are ignored through a marked `.git/info/exclude` block
+— `.gitignore` is not modified. Re-run `link` after `sync` to refresh exported
+updates; `link` itself never fetches.
+
 ## Troubleshooting
 
 | Message | Cause and fix |
@@ -547,6 +576,8 @@ the published table whole.
 | `remote skillset sources form a cycle: …` | Remove the back-reference between remote declarations. |
 | `skill 'x' is provided by both … and …` | Two sources provide the same skill name; move one to a skillset the other does not include, or rename one skill. |
 | `skillset 'x' resolved to 0 skills — run skillsets-mcp sync` | Nothing resolved: sync, check the paths, or check that the directories contain `SKILL.md`. A skillset with only local sources drops the `— run …` part. |
+| `skipped <name>: exists and is not owned by skillsets-mcp` (from `link`) | An unowned file or link is in the target; move it away or pass another `--dir`. `--strict` makes conflicts fail the run before changes. |
+| `--copy and --symlink cannot be combined` | Pass at most one mode flag; the default is symlink on POSIX and copy on Windows. |
 
 ## Next steps
 

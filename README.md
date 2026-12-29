@@ -186,9 +186,10 @@ for:
   locked commits without moving them.
 - **Host-agnostic, nothing to install into a project.** One MCP server per skillset
   works with any MCP host; hosts that implement the skills extension see the skills
-  natively, the rest use the two tools. No copies, symlinks or per-agent outputs are
-  written into the project. The same repositories remain normal skills repositories —
-  `npx skills add` still works — so you do not have to choose between the two worlds.
+  natively, the rest use the two tools. Unless you opt into `link`, no copies, symlinks
+  or per-agent outputs are written into the project. The same repositories remain normal
+  skills repositories — `npx skills add` still works — so you do not have to choose
+  between the two worlds.
 
 ## Related projects
 
@@ -207,7 +208,8 @@ What `skillsets-mcp` does that they do not:
 
 - **MCP delivery, not copies.** One MCP server per skillset works in any MCP host; hosts
   with the skills extension read the catalogue natively, the rest call two tools.
-  Nothing is written into the project.
+  Nothing is written into the project unless you opt into `link`, which exports one
+  skillset into an agent's native directory under an ownership manifest.
 - **Named, composable skillsets.** The `include` graph with deterministic order,
   diamonds, closest-wins shadowing across layers and duplicate-name errors. A host is
   pointed at one skillset rather than a flat pile of skills.
@@ -812,6 +814,36 @@ the published declaration:
   sources are dropped unless you repeat them. A same-name override is a deliberate
   machine-local replacement, not an addition.
 
+## Link skills into agent directories
+
+The MCP server remains the primary way to provide skills. `link` is an opt-in export
+for hosts or tools that only read skills from a directory: it links one skillset's
+resolved skills into an agent directory (symlinks on POSIX, copies on Windows).
+
+```bash
+skillsets-mcp link --config ./skillsets.local.toml --skillset writing
+skillsets-mcp link --global --dir ~/.claude/skills --copy
+```
+
+Without `--dir`, the target is `.agents/skills` in the project, or `~/.agents/skills`
+with `--global`; `--dir` is repeatable and overrides the default target. `--copy`
+copies each skill's effective files (including shaping) and `--symlink` forces links
+even on Windows. The command writes a manifest, `.skillsets-links.json`, beside the
+skills and records the source skill and content checksum for every path it owns.
+Re-runs are idempotent: unchanged skills are left alone, owned skills are replaced when
+their source or mode changed, and files or links that are not owned by the manifest
+are reported as conflicts and never touched. `--prune` removes manifest-owned skills
+that are no longer in the skillset, and `--strict` refuses the whole run before making
+changes when any conflict is found. `--skillset` serves the same selection rules as
+`serve`/`catalog`; `--offline`, `--locked` and `--trusted-only` apply as elsewhere.
+
+When the target is inside a git repository, its manifest and owned skill names are
+ignored through a marked block in `.git/info/exclude`; `.gitignore` is never edited.
+The Python API `link`/`unlink` in `src/skillsets_mcp/link.py` exposes the same
+ownership model. `unlink` removes only unchanged manifest-owned entries and leaves
+modified ones reported as conflicts. Links and copies are an export, not a sync
+target: re-run `link` after `sync` when a source update needs to be exported.
+
 ## Commands
 
 | Command                      | Does                                                       |
@@ -824,6 +856,7 @@ the published declaration:
 | `sync`                       | Update the cached git sources and remote declarations, and write the lock file (`--frozen` verifies without moving pins) |
 | `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--json`, `--skillset`, `--namespace`, `--to`, `--pin`, `--ref`, `--force`, `--fallback`) |
 | `trust-add`, `trust-remove`, `trust-list` | Manage the user-layer trust allow-list in `~/.config/skillsets/trust.toml` (`trust-add --path` for a local root) |
+| `link` | Export one skillset into an agent skills directory (`--skillset`, `--dir`, `--global`, `--copy`, `--symlink`, `--prune`, `--strict`); see [Link skills into agent directories](#link-skills-into-agent-directories) |
 | `create-skillset`, `edit-skillset`, `delete-skillset`, `add-source`, `remove-source`, `add-include`, `remove-include` | Maintain skillsets (`--scope`, `--file`, `--source`, `--include`, `--title`, `--description`, `add-source --all`); see [Manage skillsets](#manage-skillsets) |
 
 `check` is the gate to run before serving: it reports missing strict sources, skipped
@@ -908,6 +941,7 @@ skillsets-mcp/
 │   ├── install.py              # repository probing and pinned configuration rendering
 │   ├── manage.py               # writing skillsets: scope/file targeting, validated writes
 │   ├── discover.py             # read-only source inspection and repo-wide skill search
+│   ├── link.py                 # opt-in export into agent directories with manifest ownership
 │   ├── catalog.py              # discovery, shadowing, skill resolution
 │   ├── server.py               # FastMCP server, extension + tools
 │   ├── errors.py               # the error hierarchy the CLI reports

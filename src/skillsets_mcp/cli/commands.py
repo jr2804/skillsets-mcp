@@ -13,6 +13,7 @@ from typing import cast
 from skillsets_mcp import declaration, manage
 from skillsets_mcp import discover as discovery
 from skillsets_mcp import install as installer
+from skillsets_mcp import link as linking
 from skillsets_mcp import trust as trustlist
 from skillsets_mcp import validate as validator
 from skillsets_mcp.cache import LockState, is_locked, is_offline, read_lock, resolve_cache, resolve_lock, source_dir
@@ -572,6 +573,56 @@ def trust_list() -> None:
         print(f"  git  {pattern}")
     for root in policy.paths:
         print(f"  path {root}")
+
+
+def link(
+    *,
+    config: args.ConfigOption = None,
+    skillset: args.SkillsetOption = None,
+    dirs: args.DirOption = None,
+    global_: args.GlobalOption = False,
+    prune: args.PruneOption = False,
+    copy: args.CopyOption = False,
+    symlink: args.SymlinkOption = False,
+    strict: args.StrictOption = False,
+    cache: args.CacheOption = None,
+    lock: args.LockOption = None,
+    locked: args.LockedOption = False,
+    offline: args.OfflineOption = False,
+    trusted_only: args.TrustedOnlyOption = False,
+) -> None:
+    """Link or copy a skillset's skills into agent-native skill directories."""
+    try:
+        results = linking.link(
+            config,
+            skillset=skillset,
+            dirs=dirs or (),
+            global_=global_,
+            prune=prune,
+            copy=copy,
+            symlink=symlink,
+            strict=strict,
+            cache_root=cache,
+            lock=lock,
+            locked=locked,
+            offline=offline,
+            trusted_only=trusted_only,
+        )
+    except SkillsetsError as exc:
+        raise _fail(exc)
+    for result in results:
+        print(
+            f"{result.target}: {len(result.linked)} linked, {len(result.replaced)} replaced, "
+            f"{len(result.unchanged)} unchanged, {len(result.pruned)} pruned ({result.mode})"
+        )
+        for name in result.linked:
+            print(f"  linked {name}")
+        for name in result.replaced:
+            print(f"  replaced {name}")
+        for name in result.pruned:
+            print(f"  pruned {name}")
+        for name, reason in result.conflicts:
+            print(f"warning: skipped {name}: {reason}", file=sys.stderr)
 
 
 def _show_change(change: manage.Change, *, done: str, would: str, dry_run: bool) -> None:
