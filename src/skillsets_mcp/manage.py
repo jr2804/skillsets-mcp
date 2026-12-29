@@ -38,7 +38,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from skillsets_mcp import declaration
+from skillsets_mcp import declaration, discover
+from skillsets_mcp.cache import is_offline, resolve_cache
 from skillsets_mcp.config import Config, load_config
 from skillsets_mcp.errors import ConfigError, SkillsetsError
 from skillsets_mcp.sources import BUILTIN_BACKENDS, Backend, SkillSource, parse_source, validate_backend
@@ -155,9 +156,37 @@ class Manager:
         """Delete a skillset; see :func:`delete_skillset`."""
         return delete_skillset(name, scope=scope, file=file, dry_run=dry_run, cwd=self.cwd, home=self.home)
 
-    def add_source(self, name: str, source: SourceSpec, *, scope: str = "project", file: Path | None = None, dry_run: bool = False) -> Change:
-        """Add a source to a skillset; see :func:`add_source`."""
-        return add_source(name, source, scope=scope, file=file, dry_run=dry_run, cwd=self.cwd, home=self.home)
+    def add_source(
+        self,
+        name: str,
+        source: SourceSpec,
+        *,
+        scope: str = "project",
+        file: Path | None = None,
+        dry_run: bool = False,
+        all_: bool = False,
+        ref: str | None = None,
+        select: Sequence[str] = (),
+        exclude: Sequence[str] = (),
+        cache_root: Path | None = None,
+        offline: bool = False,
+    ) -> Change:
+        """Add a source — or every skill of a repository with ``all_`` — to a skillset; see :func:`add_source`."""
+        return add_source(
+            name,
+            source,
+            scope=scope,
+            file=file,
+            dry_run=dry_run,
+            cwd=self.cwd,
+            home=self.home,
+            all_=all_,
+            ref=ref,
+            select=select,
+            exclude=exclude,
+            cache_root=cache_root,
+            offline=offline,
+        )
 
     def remove_source(self, name: str, source: SourceSpec, *, scope: str = "project", file: Path | None = None, dry_run: bool = False) -> Change:
         """Remove a source from a skillset; see :func:`remove_source`."""
@@ -170,53 +199,6 @@ class Manager:
     def remove_include(self, name: str, included: str, *, scope: str = "project", file: Path | None = None, dry_run: bool = False) -> Change:
         """Stop including a skillset; see :func:`remove_include`."""
         return remove_include(name, included, scope=scope, file=file, dry_run=dry_run, cwd=self.cwd, home=self.home)
-
-
-def source_spec(
-    source: str,
-    *,
-    ref: str | None = None,
-    optional: bool = False,
-    kind: str = "skills",
-    select: Sequence[str] = (),
-    exclude: Sequence[str] = (),
-    omit: Sequence[str] = (),
-    frontmatter: Mapping[str, Any] | None = None,
-    frontmatter_remove: Sequence[str] = (),
-    patches: Sequence[str] = (),
-) -> SourceSpec:
-    """One source entry from its parts: the string form, or a table when options are set."""
-    if (
-        ref is None
-        and not optional
-        and kind == "skills"
-        and not select
-        and not exclude
-        and not omit
-        and not frontmatter
-        and not frontmatter_remove
-        and not patches
-    ):
-        return source
-    spec: dict[str, Any] = {"path": source}
-    if ref is not None:
-        spec["ref"] = ref
-    if optional:
-        spec["optional"] = True
-    if kind != "skills":
-        spec["kind"] = kind
-    for key, value in (
-        ("select", select),
-        ("exclude", exclude),
-        ("omit", omit),
-        ("frontmatter_remove", frontmatter_remove),
-        ("patches", patches),
-    ):
-        if value:
-            spec[key] = list(value)
-    if frontmatter:
-        spec["frontmatter"] = dict(frontmatter)
-    return spec
 
 
 def frontmatter_values(entries: Sequence[str]) -> dict[str, Any]:
@@ -351,20 +333,43 @@ def add_source(
     dry_run: bool = False,
     cwd: Path | None = None,
     home: Path | None = None,
+    all_: bool = False,
+    ref: str | None = None,
+    select: Sequence[str] = (),
+    exclude: Sequence[str] = (),
+    cache_root: Path | None = None,
+    offline: bool = False,
 ) -> Change:
-    """Append one source — a single skill, a directory, or a remote declaration — to a skillset."""
+    """Append one source — or one source per discovered skill directory with ``all_`` — to a skillset."""
     _check_name(name)
     root, home_dir = _root(cwd), _home(home)
     path = target_file(scope=scope, file=file, cwd=root, home=home_dir, skillset=name)
     text, data, table = _load_table(path, name)
     effective, before_ok = _effective_state(root, home_dir)
     backends = _backends_for(data, effective, path)
-    parsed = _parsed(source, f"skillset {name!r}", backends)
+    where = f"skillset {name!r}"
+    if all_:
+        if not isinstance(source, str):
+            raise ConfigError("--all needs a repository path or locator string")
+        base_spec = source_spec(source, ref=ref, select=select, exclude=exclude)
+        parsed_base = _parsed(base_spec, where, backends)
+        specs: Sequence[SourceSpec] = discover.repo_sources(
+            parsed_base,
+            cache_root=resolve_cache(cache_root),
+            offline=is_offline(offline),
+            base=path.parent,
+            cwd=root,
+        )
+    else:
+        specs = (source,)
     entries = _entries(table, "sources", path, name)
-    for entry in entries:
-        if _parsed(entry, f"skillset {name!r}", backends) == parsed:
-            raise ConfigError(f"skillset {name!r} already has source {parsed.locator!r}")
-    entries.append(dict(source) if isinstance(source, Mapping) else source)
+    seen = [_parsed(entry, where, backends) for entry in entries]
+    for spec in specs:
+        parsed = _parsed(spec, where, backends)
+        if any(parsed == item for item in seen):
+            raise ConfigError(f"{where} already has source {parsed.locator!r}")
+        seen.append(parsed)
+        entries.append(dict(spec) if isinstance(spec, Mapping) else spec)
     table["sources"] = entries
     return _finish_change(
         path,
@@ -375,6 +380,53 @@ def add_source(
         before_ok=before_ok,
         dry_run=dry_run,
     )
+
+
+def source_spec(
+    source: str,
+    *,
+    ref: str | None = None,
+    optional: bool = False,
+    kind: str = "skills",
+    select: Sequence[str] = (),
+    exclude: Sequence[str] = (),
+    omit: Sequence[str] = (),
+    frontmatter: Mapping[str, Any] | None = None,
+    frontmatter_remove: Sequence[str] = (),
+    patches: Sequence[str] = (),
+) -> SourceSpec:
+    """One source entry from its parts: the string form, or a table when options are set."""
+    if (
+        ref is None
+        and not optional
+        and kind == "skills"
+        and not select
+        and not exclude
+        and not omit
+        and not frontmatter
+        and not frontmatter_remove
+        and not patches
+    ):
+        return source
+    spec: dict[str, Any] = {"path": source}
+    if ref is not None:
+        spec["ref"] = ref
+    if optional:
+        spec["optional"] = True
+    if kind != "skills":
+        spec["kind"] = kind
+    for key, value in (
+        ("select", select),
+        ("exclude", exclude),
+        ("omit", omit),
+        ("frontmatter_remove", frontmatter_remove),
+        ("patches", patches),
+    ):
+        if value:
+            spec[key] = list(value)
+    if frontmatter:
+        spec["frontmatter"] = dict(frontmatter)
+    return spec
 
 
 def remove_source(

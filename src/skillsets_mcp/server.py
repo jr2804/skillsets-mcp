@@ -199,16 +199,25 @@ def _manage_tools(mcp: FastMCP, manager: manage.Manager, reload: Callable[[], Se
     def add_source(
         name: str,
         source: str | dict[str, Any],
+        *,
+        all_: bool = False,
         scope: str = "project",
         file: str | None = None,
         dry_run: bool = False,
     ) -> str:
-        """Add a source — one skill, a directory, or a remote declaration — to a skillset."""
+        """Add a source — or, with ``all_``, one source per discovered skill directory — to a skillset."""
         return run(
             "updated",
             "update",
             name,
-            lambda: manager.add_source(name, source, scope=scope, file=Path(file) if file else None, dry_run=dry_run),
+            lambda: manager.add_source(
+                name,
+                source,
+                scope=scope,
+                file=Path(file) if file else None,
+                dry_run=dry_run,
+                all_=all_,
+            ),
             dry_run=dry_run,
         )
 

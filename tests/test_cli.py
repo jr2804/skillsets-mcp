@@ -920,7 +920,7 @@ def stub(monkeypatch: pytest.MonkeyPatch) -> Recorder:
 
 def test_install_list(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     probe = fake_install_probe(tmp_path)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: probe)
     run("install", "--list", "acme/lib")
     out = capsys.readouterr().out
     assert "acme/lib — 3 skillset(s) from 1 file(s)" in out
@@ -935,7 +935,7 @@ def test_install_writes_a_file_the_next_command_can_read(monkeypatch: pytest.Mon
     would say "serve" for a catalogue that `sync` still has to fill.
     """
     probe = fake_install_probe(tmp_path)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: probe)
     target = tmp_path / "out" / "acme-lib.toml"
     run("install", "acme/lib", "--to", str(target))
     out = capsys.readouterr().out
@@ -951,7 +951,7 @@ def test_install_hints_a_discovered_target_without_config(monkeypatch: pytest.Mo
     """
     monkeypatch.setenv("HOME", str(fake_home))
     probe = fake_install_probe(fake_home)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: probe)
     target = fake_home / ".config" / "skillsets" / "conf.d" / "acme-lib.toml"
     run("install", "acme/lib", "--to", str(target))
     out = capsys.readouterr().out
@@ -982,7 +982,7 @@ include = ["one", "two"]
     # A repository without a remote keeps its sources as local paths, so the written
     # file resolves without `sync` and the duplicate becomes the only failure.
     local = dataclasses.replace(probe, url=None)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: local)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: local)
     target = tmp_path / "out" / "acme-lib.toml"
     run("install", "acme/lib", "--to", str(target))
     captured = capsys.readouterr()
@@ -1008,11 +1008,11 @@ include = ["all"]
 """
     target = tmp_path / "out" / "acme-lib.toml"
     first = fake_install_probe(tmp_path, config=text)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: first)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: first)
     run("install", "acme/lib", "--to", str(target))
     assert "re-pinned" not in capsys.readouterr().out
     moved = dataclasses.replace(first, commit="def456")
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: moved)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: moved)
     run("install", "acme/lib", "--to", str(target))
     out = capsys.readouterr().out
     assert "installed 3 skillset(s)" in out, "the pins changed, so the file changed"
@@ -1024,7 +1024,7 @@ include = ["all"]
 def test_install_prints_a_paste_ready_mcp_fragment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """The proposal's last follow-up: the JSON a host actually pastes, not a shell line."""
     probe = fake_install_probe(tmp_path)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: probe)
     target = tmp_path / "out" / "acme-lib.toml"
     run("install", "acme/lib", "--to", str(target))
     out = capsys.readouterr().out
@@ -1051,7 +1051,7 @@ title = "Solo"
 sources = ["."]
 """
     probe = fake_install_probe(tmp_path, config=text)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: probe)
     target = tmp_path / "out" / "acme-lib.toml"
     run("install", "acme/lib", "--to", str(target))
     out = capsys.readouterr().out
@@ -1065,7 +1065,7 @@ sources = ["."]
 def test_install_hints_sync_for_unresolved_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A pinned git source was never read, so `sync` is a hint, not a warning."""
     probe = fake_install_probe(tmp_path)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: probe)
     monkeypatch.setenv("SKILLSETS_CACHE", str(tmp_path / "cache"))
     target = tmp_path / "out" / "acme-lib.toml"
     run("install", "acme/lib", "--to", str(target))
@@ -1077,7 +1077,7 @@ def test_install_hints_sync_for_unresolved_sources(monkeypatch: pytest.MonkeyPat
 
 def test_install_list_json(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     probe = fake_install_probe(tmp_path)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: probe)
     monkeypatch.setenv("SKILLSETS_CACHE", str(tmp_path / "cache"))
     run("install", "--list", "--json", "acme/lib")
     payload = json.loads(capsys.readouterr().out)
@@ -1119,7 +1119,7 @@ def test_install_list_json_counts_resolved_skills(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, skills_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     probe = fake_install_probe(tmp_path, skills_root=skills_root)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: probe)
     run("install", "--list", "--json", "acme/lib")
     payload = json.loads(capsys.readouterr().out)
     assert [row["skills"] for row in payload["skillsets"]] == [3, 3, 3]
@@ -1127,7 +1127,7 @@ def test_install_list_json_counts_resolved_skills(
 
 
 def test_install_json_needs_list(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(Path("unused")))
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: fake_install_probe(Path("unused")))
     run_fail("install", "--json", "acme/lib")
     assert "--json only applies to --list" in capsys.readouterr().err
 
@@ -1138,7 +1138,7 @@ def test_install_list_reports_an_uninstallable_repository_as_an_error(
 ) -> None:
     """Listing must fail the way `install` does, not advertise a repository it would refuse."""
     probe = fake_install_probe(tmp_path)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: probe)
 
     def refuse(*args: object, **kwargs: object) -> list[str]:
         raise ConfigError("source '../outside' is outside the repository")
@@ -1152,7 +1152,7 @@ def test_install_list_reports_an_uninstallable_repository_as_an_error(
 
 
 def test_install_passes_the_namespace_through(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(tmp_path))
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: fake_install_probe(tmp_path))
     seen: dict[str, object] = {}
     real = installer.install
 
@@ -1169,7 +1169,7 @@ def test_install_passes_the_namespace_through(monkeypatch: pytest.MonkeyPatch, t
 
 
 def test_install_without_a_namespace_passes_none(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(tmp_path))
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: fake_install_probe(tmp_path))
     seen: dict[str, object] = {}
 
     real = installer.install
@@ -1185,7 +1185,7 @@ def test_install_without_a_namespace_passes_none(monkeypatch: pytest.MonkeyPatch
 
 
 def test_install_reports_an_invalid_namespace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(tmp_path))
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: fake_install_probe(tmp_path))
 
     def broken(repo: str, **options: object) -> tuple[Path, tuple[str, ...], bool, bool]:
         raise CatalogError("invalid namespace 'not a name' — use a non-empty name of letters, digits, '.', '_' or '-'")
@@ -1199,13 +1199,13 @@ def test_install_releases_a_temporary_probe(monkeypatch: pytest.MonkeyPatch, tmp
     checkout = tmp_path / "clone"
     checkout.mkdir()
     probe = dataclasses.replace(fake_install_probe(tmp_path), temporary=checkout)
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: probe)
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: probe)
     run("install", "acme/lib", "--to", str(tmp_path / "out" / "acme-lib.toml"))
     assert not checkout.exists()
 
 
 def test_install_reports_a_probe_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(repo: str, ref: str | None = None) -> installer.Probe:
+    def broken(repo: str, ref: str | None = None, fallback: bool = False) -> installer.Probe:
         raise ConfigError("boom")
 
     monkeypatch.setattr(commands.installer, "probe", broken)
@@ -1213,7 +1213,7 @@ def test_install_reports_a_probe_failure(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_install_reports_a_write_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None: fake_install_probe(tmp_path))
+    monkeypatch.setattr(commands.installer, "probe", lambda repo, ref=None, fallback=False: fake_install_probe(tmp_path))
 
     def broken(repo: str, **options: object) -> tuple[Path, tuple[str, ...], bool, bool]:
         raise ConfigError("no space")

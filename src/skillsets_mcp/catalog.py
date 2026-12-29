@@ -312,16 +312,28 @@ def discover_skills(
     base: Path | None = None,
 ) -> list[Skill]:
     """The skills of one source: the root itself, or a container scanned up to three levels."""
-    directories = _skill_directories(root, source)
-    for directory in directories:
+    return load_skill_directories(root, _skill_directories(root, source), source=source, cache_root=cache_root, base=base)
+
+
+def load_skill_directories(
+    root: Path,
+    directories: Sequence[Path],
+    *,
+    source: SkillSource | None = None,
+    cache_root: Path | None = None,
+    base: Path | None = None,
+) -> list[Skill]:
+    """Validate and load skill directories found below ``root``, honouring source shaping."""
+    ordered = list(directories)
+    for directory in ordered:
         _validate_skill(directory, root, source)
     if source is None or not has_shaping(source):
-        return [_load(path) for path in directories]
+        return [_load(path) for path in ordered]
     if cache_root is None:
         with tempfile.TemporaryDirectory(prefix="skillsets-derived-") as temporary:
-            shaped = shape_skills(source, root, directories, cache_root=Path(temporary), base=base)
+            shaped = shape_skills(source, root, ordered, cache_root=Path(temporary), base=base)
             return [_load_shaped(path, source) for path in shaped]
-    shaped = shape_skills(source, root, directories, cache_root=cache_root, base=base)
+    shaped = shape_skills(source, root, ordered, cache_root=cache_root, base=base)
     return [_load_shaped(path, source) for path in shaped]
 
 

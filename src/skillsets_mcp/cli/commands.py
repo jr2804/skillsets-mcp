@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 from collections.abc import Sequence
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import cast
 
 from skillsets_mcp import declaration, manage
+from skillsets_mcp import discover as discovery
 from skillsets_mcp import install as installer
 from skillsets_mcp import trust as trustlist
 from skillsets_mcp import validate as validator
@@ -363,28 +365,53 @@ def add_source(
     frontmatter: args.FrontmatterOption = None,
     frontmatter_remove: args.FrontmatterRemoveOption = None,
     patches: args.PatchOption = None,
+    all_: args.AllOption = False,
+    cache: args.CacheOption = None,
+    offline: args.OfflineOption = False,
     dry_run: args.DryRunOption = False,
 ) -> None:
-    """Add one source — a single skill, a directory, or a remote declaration — to a skillset."""
+    """Add one source — or, with ``--all``, one source per discovered skill directory."""
+    offline = is_offline(offline)
     try:
-        change = manage.Manager().add_source(
-            skillset,
-            _managed_source(
+        if all_:
+            if optional:
+                raise ConfigError("--all cannot be combined with --optional")
+            if kind != "skills":
+                raise ConfigError("--all only applies to skill sources")
+            if omit or frontmatter or frontmatter_remove or patches:
+                raise ConfigError("--all cannot be combined with --omit, --frontmatter, --frontmatter-remove or --patch")
+            change = manage.Manager().add_source(
+                skillset,
                 source,
+                scope=scope,
+                file=file,
+                dry_run=dry_run,
+                all_=True,
                 ref=ref,
-                optional=optional,
-                kind=kind,
-                select=select,
-                exclude=exclude,
-                omit=omit,
-                frontmatter=frontmatter,
-                frontmatter_remove=frontmatter_remove,
-                patches=patches,
-            ),
-            scope=scope,
-            file=file,
-            dry_run=dry_run,
-        )
+                select=select or (),
+                exclude=exclude or (),
+                cache_root=resolve_cache(cache),
+                offline=offline,
+            )
+        else:
+            change = manage.Manager().add_source(
+                skillset,
+                _managed_source(
+                    source,
+                    ref=ref,
+                    optional=optional,
+                    kind=kind,
+                    select=select,
+                    exclude=exclude,
+                    omit=omit,
+                    frontmatter=frontmatter,
+                    frontmatter_remove=frontmatter_remove,
+                    patches=patches,
+                ),
+                scope=scope,
+                file=file,
+                dry_run=dry_run,
+            )
     except SkillsetsError as exc:
         raise _fail(exc) from exc
     _show_change(
@@ -614,6 +641,75 @@ def _report_sources(reports: list[SourceReport]) -> None:
             print(f"  {report.source.locator}: {len(report.skills)} skills")
 
 
+def discover(
+    source: str,
+    *,
+    config: args.ConfigOption = None,
+    cache: args.CacheOption = None,
+    lock: args.LockOption = None,
+    locked: args.LockedOption = False,
+    offline: args.OfflineOption = False,
+    optional: args.SourceOptionalOption = False,
+    ref: args.SourceRefOption = None,
+    kind: args.SourceKindOption = "skills",
+    select: args.SelectOption = None,
+    exclude: args.ExcludeOption = None,
+    all_: args.AllOption = False,
+    trusted_only: args.TrustedOnlyOption = False,
+    json_: args.JsonOption = False,
+) -> None:
+    """List the skills or skillsets a source offers without declaring it."""
+    offline = is_offline(offline)
+    try:
+        cache_root = resolve_cache(cache)
+        lock_state = _lock_state(cache_root, lock, locked)
+        trust = trustlist.read_trust() if trustlist.is_trusted_only(trusted_only) else None
+        loaded = _optional_config(config, cache_root, lock_state=lock_state, offline=offline, trust=trust)
+        spec = manage.source_spec(
+            source,
+            ref=ref,
+            optional=optional,
+            kind=kind,
+            select=select or (),
+            exclude=exclude or (),
+        )
+        parsed = parse_source(
+            spec,
+            where="discover",
+            backends=loaded.backends if loaded else None,
+            default_kind=kind,
+        )
+        if all_ and parsed.kind != "skills":
+            raise ConfigError("--all only applies to skill sources")
+        if trust is not None:
+            roots = trustlist.allowed_roots([path for path in (loaded.files if loaded else ()) if isinstance(path, Path)])
+            trustlist.require_source(parsed, policy=trust, extra_roots=roots)
+        result = discovery.inspect_source(parsed, cache_root, all_=all_, lock=lock_state, offline=offline)
+    except SkillsetsError as exc:
+        raise _fail(exc) from exc
+    if json_:
+        print(json.dumps(_discover_payload(result), indent=2))
+        return
+    for locator, reason in result.skipped:
+        print(f"skipped {locator}: {reason}", file=sys.stderr)
+    if result.root is None:
+        return
+    if parsed.kind == "skillsets":
+        print(f"{result.root} — {len(result.skillsets)} skillset(s) from {len(result.config_files)} file(s)")
+        for item in result.skillsets:
+            print(f"  {item.name} — {item.title or item.name}")
+            if item.description:
+                print(f"    {item.description}")
+            if item.include:
+                print(f"    include: {', '.join(item.include)}")
+            print(f"    skillsets: {', '.join(item.skillsets)}")
+        return
+    print(f"{result.root} — {len(result.skills)} skill(s)")
+    for item in result.skills:
+        first = item.description.splitlines()[0] if item.description else "(no description)"
+        print(f"  {item.name:32} {item.path:32} {first[:96]}")
+
+
 def sync(
     *,
     config: args.ConfigOption = None,
@@ -762,6 +858,7 @@ def install(
     skillset: args.SkillsetOption = None,
     namespace: args.NamespaceOption = None,
     list_: args.ListOption = False,
+    fallback: args.FallbackOption = False,
     offline: args.OfflineOption = False,
     trusted_only: args.TrustedOnlyOption = False,
     json_: args.JsonOption = False,
@@ -778,7 +875,7 @@ def install(
         trust = _install_trust(repo, trusted_only)
         if offline and not Path(repo).expanduser().is_dir():
             raise ConfigError("offline: install cannot fetch a remote repository — use a local checkout or install when online")
-        found = installer.probe(repo, ref=ref)
+        found = installer.probe(repo, ref=ref, fallback=fallback)
         cache_root = resolve_cache(None)
         if trust is not None:
             local_repo = Path(repo).expanduser()
@@ -810,6 +907,7 @@ def install(
                 force=force,
                 skillset=skillset,
                 namespace=namespace,
+                fallback=fallback,
             )
         except SkillsetsError as exc:
             raise _fail(exc) from exc
@@ -981,6 +1079,27 @@ def _lock_state(cache_root: Path, lock: Path | None, locked: bool) -> LockState:
             raise ConfigError(f"lock file {path} does not exist — run skillsets-mcp sync")
         return LockState(entries={}, locked=False, path=path)
     return LockState(entries=read_lock(cache_root, path=path), locked=required, path=path)
+
+
+def _optional_config(
+    config: args.ConfigOption,
+    cache_root: Path,
+    *,
+    lock_state: LockState,
+    offline: bool,
+    trust: trustlist.TrustPolicy | None,
+) -> Config | None:
+    """Load the configuration only when one is selected or discovered."""
+    if config is None and not os.environ.get("SKILLSETS_CONFIG") and not declaration.scope_files(Path.cwd(), Path.home()):
+        return None
+    entries = config_entries(config)
+    roots = trustlist.allowed_roots([entry for entry in entries if isinstance(entry, Path)])
+    for entry in entries:
+        if isinstance(entry, GitSource):
+            if trust is not None:
+                trustlist.require_source(entry, policy=trust, extra_roots=roots)
+            ensure_cached(entry, source_dir(cache_root, entry), lock_state=lock_state, offline=offline)
+    return load_config(config_files(entries, cache_root, lock=lock_state, offline=offline))
 
 
 def _bootstrap(
@@ -1165,6 +1284,30 @@ def _report_skipped(reports: Sequence[SourceReport]) -> None:
     for report in reports:
         if report.skipped is not None:
             print(f"skipped optional {report.source.locator}: {report.skipped}", file=sys.stderr)
+
+
+def _discover_payload(result: discovery.Discovery) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "source": result.source.locator,
+        "kind": result.source.kind,
+        "root": str(result.root) if result.root is not None else None,
+        "skipped": [{"locator": locator, "reason": reason} for locator, reason in result.skipped],
+    }
+    if result.source.kind == "skillsets":
+        payload["config_files"] = [str(path) for path in result.config_files]
+        payload["skillsets"] = [
+            {
+                "name": item.name,
+                "title": item.title,
+                "description": item.description,
+                "include": list(item.include),
+                "skillsets": list(item.skillsets),
+            }
+            for item in result.skillsets
+        ]
+    else:
+        payload["skills"] = [{"name": item.name, "description": item.description, "path": item.path} for item in result.skills]
+    return payload
 
 
 def _fail(exc: Exception) -> SystemExit:

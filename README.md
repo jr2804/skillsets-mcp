@@ -145,6 +145,7 @@ skillset 3gpp — 13 skills
   - [5. Split the configuration across files](#5-split-the-configuration-across-files)
   - [6. Clone on first use, sync to update](#6-clone-on-first-use-sync-to-update)
   - [Source syntax](#source-syntax)
+  - [Inspect a source](#inspect-a-source)
 - [Configuration discovery](#configuration-discovery)
 - [Security and trust](#security-and-trust)
 - [Where a repository declares its skillsets](#where-a-repository-declares-its-skillsets)
@@ -464,6 +465,24 @@ ones — the same convention as `npx skills add`. A source marked `optional = tr
 skipped (with a warning) when it cannot be found, synced, or matched; every other
 source is strict.
 
+### Inspect a source
+
+`skillsets-mcp discover` shows what a source or repository offers without declaring it first:
+
+```bash
+skillsets-mcp discover gh:acme/skill-library
+skillsets-mcp discover gh:acme/skill-library --all --json
+skillsets-mcp discover gh:acme/skill-library --kind skillsets
+```
+
+The default view scans the conventional `skills/` root; `--all` searches the whole checkout for skill
+directories, skipping dot directories and skills nested inside another skill, and refuses duplicate
+directory names with both paths. `--ref`, `--select`, `--exclude`, `--optional`, `--offline` and
+`--trusted-only` behave as for declared sources, and `--json` prints one document with the same
+fields. Discovering needs no configuration unless custom backends are involved, in which case normal
+discovery or `--config` supplies them; a cold-cache git source is cloned unless `--offline` or locked
+mode is active.
+
 ## Configuration discovery
 
 The file layout is [config-hierarchy](https://github.com/jr2804/config-hierarchy)'s
@@ -629,6 +648,12 @@ and one installer run installs one merged view. Machine-local variants
 leaves the repository are refused, because neither belongs to what the repository
 publishes.
 
+Repositories that only hold plain skills and no declaration can be installed with
+`--fallback`: `install` searches the clone for skill directories and synthesizes one
+skillset named after the repository, written with the usual prefix. Declaring and
+publishing skillsets stays the primary path — it controls names, titles,
+descriptions and composition.
+
 The argument is a backend-qualified repository (`gh:owner/repo`, `gl:group/repo`, a
 custom backend) or a full URL, and a local directory also works when it is a git
 checkout, so a repository can be installed before it is pushed. A `file://` URL is
@@ -748,6 +773,10 @@ skillsets-mcp remove-include writing extra
 skillsets-mcp delete-skillset minimal
 ```
 
+`add-source <skillset> <repo> --all` searches the whole repository (a local checkout or
+a cached git source) and adds one pinned source per skill directory, so each can be
+selected independently; without `--all` the given source is added as one container.
+
 Where a write lands is decided the same way everywhere:
 
 - `--scope project` (the default) or `--scope user` (alias `global`) selects the
@@ -789,12 +818,13 @@ the published declaration:
 | ---------------------------- | ---------------------------------------------------------- |
 | `serve`                      | Serve a skillset (`--skillset`) over stdio (default) or `--transport http`; clones a missing source at its locked commit |
 | `catalog`                    | List a skillset's (`--skillset`) skills, in order; clones a missing source at its locked commit |
+| `discover`                   | Inspect a source or repository without declaring it (`--json`, `--all`, `--kind`, `--ref`, `--select`, `--exclude`) |
 | `check`                      | Validate every declared skillset and verify lock entries (reads the cache only) |
 | `validate`                  | Check the declaration alone — no cache, no network (`--skillset`) |
 | `sync`                       | Update the cached git sources and remote declarations, and write the lock file (`--frozen` verifies without moving pins) |
-| `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--json`, `--skillset`, `--namespace`, `--to`, `--pin`, `--ref`, `--force`) |
+| `install`                    | Add the skillsets a repository publishes to your configuration (`--list`, `--json`, `--skillset`, `--namespace`, `--to`, `--pin`, `--ref`, `--force`, `--fallback`) |
 | `trust-add`, `trust-remove`, `trust-list` | Manage the user-layer trust allow-list in `~/.config/skillsets/trust.toml` (`trust-add --path` for a local root) |
-| `create-skillset`, `edit-skillset`, `delete-skillset`, `add-source`, `remove-source`, `add-include`, `remove-include` | Maintain skillsets (`--scope`, `--file`, `--source`, `--include`, `--title`, `--description`); see [Manage skillsets](#manage-skillsets) |
+| `create-skillset`, `edit-skillset`, `delete-skillset`, `add-source`, `remove-source`, `add-include`, `remove-include` | Maintain skillsets (`--scope`, `--file`, `--source`, `--include`, `--title`, `--description`, `add-source --all`); see [Manage skillsets](#manage-skillsets) |
 
 `check` is the gate to run before serving: it reports missing strict sources, skipped
 optional ones, invalid skills, duplicate names, skillsets that fail, shadowed
@@ -877,6 +907,7 @@ skillsets-mcp/
 │   ├── sync.py                 # clone or update the cache checkouts
 │   ├── install.py              # repository probing and pinned configuration rendering
 │   ├── manage.py               # writing skillsets: scope/file targeting, validated writes
+│   ├── discover.py             # read-only source inspection and repo-wide skill search
 │   ├── catalog.py              # discovery, shadowing, skill resolution
 │   ├── server.py               # FastMCP server, extension + tools
 │   ├── errors.py               # the error hierarchy the CLI reports

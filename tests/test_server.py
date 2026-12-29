@@ -203,6 +203,19 @@ async def test_every_manage_tool(managed_server: tuple[FastMCP, manage.Manager, 
         assert deleted.data.startswith("deleted skillset 'extra' in ")
 
 
+async def test_add_source_all_tool(managed_server: tuple[FastMCP, manage.Manager, Path], make_skill: WRITE) -> None:
+    server, _manager, _root = managed_server
+    make_skill("repo/skills/third-only")
+    make_skill("repo/other/fourth-only")
+    async with Client(server) as client:
+        result = await client.call_tool("add_source", {"name": "test", "source": "./repo", "all_": True})
+        assert result.data.startswith("updated skillset 'test' in ")
+        listed = await client.call_tool("list_skills")
+    names = [item["name"] for item in listed.data]
+    assert "third-only" in names
+    assert "fourth-only" in names
+
+
 async def test_manage_dry_run_previews_without_writing(managed_server: tuple[FastMCP, manage.Manager, Path], make_skill: WRITE) -> None:
     server, manager, root = managed_server
     make_skill("third-only")

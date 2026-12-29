@@ -491,6 +491,18 @@ configuration, and the served server exposes the same seven operations as MCP
 tools (`create_skillset` and friends) — handy when an agent should set a project
 up itself:
 
+To see what a repository offers before adding it:
+
+```bash
+skillsets-mcp discover gh:acme/skill-library
+skillsets-mcp discover gh:acme/skill-library --all --json
+```
+
+`--all` searches the whole checkout instead of only the conventional `skills/` root, and
+`discover` accepts `--kind skillsets` to inspect a repository's published declarations.
+When adding sources, `add-source <skillset> <repo> --all` adds one pinned source per
+discovered skill directory rather than one container source.
+
 ```bash
 skillsets-mcp create-skillset scratch --source ./skills/changelog
 skillsets-mcp add-include scratch writing

@@ -32,7 +32,7 @@ from contextlib import chdir
 from dataclasses import dataclass
 from pathlib import Path
 
-from skillsets_mcp import declaration, git
+from skillsets_mcp import declaration, discover, git
 from skillsets_mcp.catalog import expand_skillsets, resolve_skillset
 from skillsets_mcp.config import Config, Skillset, load_config
 from skillsets_mcp.errors import CatalogError, ConfigError, SkillsetsError
@@ -85,6 +85,7 @@ def install(
     force: bool = False,
     skillset: str | None = None,
     namespace: str | None = None,
+    fallback: bool = False,
 ) -> tuple[Path, tuple[str, ...], bool, bool]:
     """Install the configuration of ``repo``; return the target, names, change and re-pin.
 
@@ -124,7 +125,7 @@ def install(
         # ``owner/repo`` locator for a repository that does not exist and the written file
         # cannot be resolved. The directory form keeps those sources as local paths.
         raise ConfigError(f"install needs a repository, not the local path {repo!r} — pass the directory itself")
-    found = probe(repo, ref=ref)
+    found = probe(repo, ref=ref, fallback=fallback)
     try:
         return _install_into(found, to=to, pin=pin, ref=ref, force=force, skillset=skillset, namespace=namespace)
     finally:
@@ -177,7 +178,7 @@ def _install_into(
     return target, names, True, False
 
 
-def probe(repo: str, *, ref: str | None = None) -> Probe:
+def probe(repo: str, *, ref: str | None = None, fallback: bool = False) -> Probe:
     """Find and load the configuration a repository advertises.
 
     A probe built from a URL owns a temporary checkout; hand it to :func:`install` or
@@ -193,7 +194,7 @@ def probe(repo: str, *, ref: str | None = None) -> Probe:
         except git.GitError as exc:
             raise ConfigError(f"{root} is not a git checkout — install needs one: {exc}") from exc
         owner, name = _identity(url, root) if url is not None else (None, root.name)
-        return _load(root, owner, name, url, commit)
+        return _load(root, owner, name, url, commit, fallback=fallback)
     source = parse_source(repo, where="install", default_kind="skillsets")
     if not isinstance(source, GitSource):
         raise ConfigError(f"install needs a repository, not the local path {repo!r}")
@@ -202,7 +203,7 @@ def probe(repo: str, *, ref: str | None = None) -> Probe:
     clone = _clone(source.url, ref if ref is not None else source.ref)
     try:
         owner, name = _identity(source.url, clone)
-        return _load(clone, owner, name, source.url, git.head(clone), temporary=clone.parent)
+        return _load(clone, owner, name, source.url, git.head(clone), temporary=clone.parent, fallback=fallback)
     except Exception:
         _remove(clone.parent)
         raise
@@ -468,11 +469,32 @@ def _load(
     commit: str | None,
     *,
     temporary: Path | None = None,
+    fallback: bool = False,
 ) -> Probe:
     files = _probe_files(root)
     if not files:
-        expected = ", ".join(CONFIG_FILES)
-        raise ConfigError(f"{root} does not advertise a skillsets configuration — looked for {expected}")
+        if not fallback:
+            expected = ", ".join(CONFIG_FILES)
+            raise ConfigError(f"{root} does not advertise a skillsets configuration — looked for {expected}")
+        directories = discover.search_skills(root)
+        if not directories:
+            expected = ", ".join(CONFIG_FILES)
+            raise ConfigError(f"{root} does not advertise a skillsets configuration and has no discoverable skills — looked for {expected}")
+        sources = []
+        for directory in directories:
+            relative = directory.relative_to(root).as_posix() or "."
+            sources.append(LocalSource(locator=relative, path=Path(relative), kind="skills"))
+        synthetic = Skillset(name=name, sources=tuple(sources), title=name, base=root)
+        return Probe(
+            root=root,
+            owner=owner,
+            name=name,
+            url=url,
+            commit=commit,
+            config_files=(),
+            config=Config(skillsets={name: synthetic}, files=()),
+            temporary=temporary,
+        )
     with chdir(root):
         config = load_config(files)
     return Probe(

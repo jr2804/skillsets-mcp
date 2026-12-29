@@ -62,6 +62,17 @@ RefOption = Annotated[str | None, Parameter(name="--ref", help="Branch or tag to
 ListOption = Annotated[bool, Parameter(name="--list", help="Show the skillsets the repository declares, without installing.")]
 JsonOption = Annotated[bool, Parameter(name="--json", help="Print one JSON document instead of text (install requires --list).")]
 DryRunOption = Annotated[bool, Parameter(name="--dry-run", help="Show the change and its unified diff without writing anything.")]
+AllOption = Annotated[
+    bool,
+    Parameter(name="--all", help="Search anywhere in the repository, not only the conventional skills/ root, and add one source per skill directory."),
+]
+FallbackOption = Annotated[
+    bool,
+    Parameter(
+        name="--fallback",
+        help="Install a repository that declares no skillsets as one skillset named after it, built from its discoverable skills.",
+    ),
+]
 NamespaceOption = Annotated[
     str | None,
     Parameter(

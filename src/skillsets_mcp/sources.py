@@ -392,7 +392,8 @@ def _git(
         if ref is not None:
             raise ConfigError(f"{where}: source {locator!r} names a ref twice")
         ref = tree["ref"]
-        subdir = _subdir(tree["subdir"], locator, where, conventional=None)
+        root_tree = tree["subdir"] == "."
+        subdir = None if root_tree else _subdir(tree["subdir"], locator, where, conventional=None)
         from_root = True
         body = tree["base"]
     elif "/tree/" in body:
@@ -442,6 +443,8 @@ def _backend_source(
         repo_path, subdir_raw, from_root = rest, None, False
     repo_path = repo_path.removesuffix(".git")
     _repository_path(repo_path, locator, where)
+    if subdir_raw == "":
+        subdir_raw = None
     subdir = None if subdir_raw is None else _subdir(subdir_raw, locator, where, conventional=None if from_root else options.kind)
     url = backend.url.replace("{repo}", repo_path)
     return GitSource(

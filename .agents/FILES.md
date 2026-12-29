@@ -24,6 +24,7 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | Git fetch              | `src/skillsets_mcp/sync.py`                                     | `sync_sources`, `materialise`, `ensure_cached`, lock verification and `--frozen` checkout |
 | Skill resolution       | `src/skillsets_mcp/catalog.py`                                  | `SKILL_FILE`, `MAX_DEPTH`, `MAX_SCAN_ENTRIES`, `MAX_SKILL_ENTRIES`, `MAX_SKILL_FILE_BYTES`, `MAX_SKILL_BYTES`, `expand_skillsets`, `resolve_sources`, `resolve_skillset`, `declaration_files`, `filter_skills`, `discover_skills` |
 | Declaration check      | `src/skillsets_mcp/validate.py`                                 | `validate`, `members`, `repository_root`, `Report`, `Finding` — no cache, no network |
+| Source discovery       | `src/skillsets_mcp/discover.py`                                 | `search_skills`, `discover_repo_skills`, `inspect_source`, `repo_sources`, `Discovery`, `DiscoveredSkill`, `DiscoveredSkillset` |
 | MCP surface            | `src/skillsets_mcp/server.py`                                   | `build_server`, `list_skills`, `read_skill`    |
 | Reference config       | `examples/{basic,composed}.toml`                                 | `[skillsets.*]`: `sources`, `include`, `title`, `description`; `[backends.*]` |
 | Repository install     | `src/skillsets_mcp/install.py`                                  | `probe`, `install`, `render`, `CONFIG_FILES`, `MARKER` |
