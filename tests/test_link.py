@@ -595,6 +595,23 @@ def test_owned_unchanged_and_remove_edge_cases(tmp_path: Path) -> None:
         m.setattr(link_module, "content_checksum", lambda _: (_ for _ in ()).throw(OSError("boom")))
         assert link_module._owned_unchanged(copy_dir, link_module._Entry(source="x", mode="copy", checksum="x")) is False
 
+    assert link_module._unprefix_windows("plain") == "plain"
+    assert link_module._unprefix_windows("\\\\?\\C:\\skills\\one") == "C:\\skills\\one"
+    assert link_module._unprefix_windows("\\\\?\\UNC\\host\\share") == "\\\\host\\share"
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(link_module.os, "readlink", lambda _: "/nowhere/other")
+        assert link_module._owned_unchanged(
+            symlink,
+            link_module._Entry(source=str(tmp_path / "skills" / "one"), mode="symlink"),
+        )
+        assert (
+            link_module._owned_unchanged(
+                symlink,
+                link_module._Entry(source="/nowhere/source", mode="symlink"),
+            )
+            is False
+        )
+
 
 def test_link_reports_missing_directory_from_resolution(tmp_path: Path) -> None:
     skill_path = write_skill(tmp_path, "skills/one")

@@ -429,6 +429,15 @@ def _unlink_target(target: Path, *, strict: bool) -> LinkResult:
     )
 
 
+def _unprefix_windows(text: str) -> str:
+    """Strip the extended-length prefix Windows adds to symlink targets."""
+    if text.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + text[8:]
+    if text.startswith("\\\\?\\"):
+        return text[4:]
+    return text
+
+
 def _owned_unchanged(path: Path, entry: _Entry) -> bool:  # noqa: PLR0911
     if not os.path.lexists(path):
         return False
@@ -439,7 +448,14 @@ def _owned_unchanged(path: Path, entry: _Entry) -> bool:  # noqa: PLR0911
             link_target = Path(os.readlink(path))
             if not link_target.is_absolute():
                 link_target = path.parent / link_target
-            return link_target.resolve() == Path(entry.source).resolve()
+            left = os.path.normcase(_unprefix_windows(str(link_target.resolve())))
+            right = os.path.normcase(_unprefix_windows(str(Path(entry.source).resolve())))
+            if left == right:
+                return True
+            try:
+                return os.path.samefile(path, entry.source)
+            except OSError:
+                return False
         except OSError:
             return False
     if path.is_symlink() or not path.is_dir():
