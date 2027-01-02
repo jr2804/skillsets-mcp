@@ -11,6 +11,7 @@ from skillsets_mcp import link as link_module
 from skillsets_mcp.cli.app import app
 
 
+@pytest.mark.usefixtures("posix_link_mode")
 def test_link_cli_outputs_linked_replaced_pruned_and_conflicts(
     tmp_path: Path,
     fake_home: Path,
@@ -65,6 +66,7 @@ def test_link_cli_outputs_linked_replaced_pruned_and_conflicts(
     assert "--copy and --symlink cannot be combined" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("posix_link_mode")
 def test_link_cli_global_and_dir_flags(
     tmp_path: Path,
     fake_home: Path,

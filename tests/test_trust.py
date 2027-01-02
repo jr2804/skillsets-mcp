@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -38,7 +39,7 @@ def test_read_missing_and_valid_trust_list(fake_home: Path, tmp_path: Path) -> N
     path = trust.trust_path()
     path.parent.mkdir(parents=True)
     shared = str(tmp_path / "shared")
-    path.write_text(f'version = 1\ngit = ["acme/*"]\npaths = ["{shared}"]\n', encoding="utf-8")
+    path.write_text(f'version = 1\ngit = ["acme/*"]\npaths = [{json.dumps(shared)}]\n', encoding="utf-8")
     loaded = trust.read_trust()
     assert loaded.git == ("acme/*",)
     assert loaded.paths == (shared,)

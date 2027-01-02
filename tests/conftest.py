@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from skillsets_mcp import link as link_module
+
 SKILL_TEXT = """\
 ---
 name: {name}
@@ -31,6 +33,17 @@ def make_config(tmp_path: Path) -> Callable[..., Path]:
         return path
 
     return make
+
+
+@pytest.fixture
+def posix_link_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Force symlink mode for link tests on every platform.
+
+    The default stays copy on Windows (see ``link._mode``); tests that exercise
+    symlink behaviour opt in here. Creating symlinks on Windows requires the
+    privileges available on CI runners, which other link tests already use.
+    """
+    monkeypatch.setattr(link_module.os, "name", "posix")
 
 
 @pytest.fixture

@@ -21,6 +21,7 @@ from skillsets_mcp.sources import LocalSource
 AUTHOR = b"Test <test@example.com>"
 
 
+@pytest.mark.usefixtures("posix_link_mode")
 def test_link_symlink_manifest_and_idempotent(tmp_path: Path, fake_home: Path) -> None:
     one = write_skill(tmp_path, "skills/one")
     two = write_skill(tmp_path, "skills/two")
@@ -57,6 +58,7 @@ def test_link_symlink_manifest_and_idempotent(tmp_path: Path, fake_home: Path) -
     assert discovered.linked == ("one", "two")
 
 
+@pytest.mark.usefixtures("posix_link_mode")
 def test_link_copy_updates_replaces_and_retargets(tmp_path: Path, fake_home: Path) -> None:
     one = write_skill(tmp_path, "skills/one", "one")
     write_skill(tmp_path, "skills/two", "two")
@@ -101,6 +103,7 @@ def test_link_copy_updates_replaces_and_retargets(tmp_path: Path, fake_home: Pat
     assert not (target / "one").is_symlink()
 
 
+@pytest.mark.usefixtures("posix_link_mode")
 def test_link_prunes_unchanged_and_drops_missing_entries(tmp_path: Path, fake_home: Path) -> None:
     write_skill(tmp_path, "skills/one")
     write_skill(tmp_path, "skills/two")
@@ -142,6 +145,7 @@ def test_link_prunes_unchanged_and_drops_missing_entries(tmp_path: Path, fake_ho
     assert missing.pruned == ()
 
 
+@pytest.mark.usefixtures("posix_link_mode")
 def test_link_conflicts_and_strict_preflight(tmp_path: Path, fake_home: Path) -> None:
     write_skill(tmp_path, "skills/one")
     write_skill(tmp_path, "skills/two")
@@ -210,6 +214,7 @@ def test_link_copy_modified_and_prune_conflicts(tmp_path: Path, fake_home: Path)
     assert "one" in manifest["entries"]
 
 
+@pytest.mark.usefixtures("posix_link_mode")
 def test_link_target_options_and_global_default(tmp_path: Path, fake_home: Path) -> None:
     write_skill(tmp_path, "skills/one")
     config = write_config(tmp_path)
@@ -295,7 +300,7 @@ def test_link_lock_offline_trust_and_remote_entries(tmp_path: Path, fake_home: P
 
     outside = tmp_path.parent / f"{tmp_path.name}-outside"
     write_skill(outside, "one")
-    config.write_text(f'[skillsets.demo]\nsources = ["{outside}"]\n', encoding="utf-8", newline="\n")
+    config.write_text(f"[skillsets.demo]\nsources = [{json.dumps(str(outside))}]\n", encoding="utf-8", newline="\n")
     with pytest.raises(ConfigError, match="is not trusted"):
         link(config, trusted_only=True, cwd=tmp_path, home=fake_home, cache_root=cache_root)
 
@@ -320,9 +325,11 @@ def test_link_git_sources_optional_and_remote_declarations(tmp_path: Path, fake_
             "skills/two/SKILL.md": "---\nname: two\ndescription: Two.\n---\n# Two\n",
         },
     )
+    url = repo.as_uri()
+    missing_url = (tmp_path / "missing").as_uri()
     config = tmp_path / "skillsets.local.toml"
     config.write_text(
-        f'[skillsets.demo]\nsources = ["file://{repo}"]\n',
+        f"[skillsets.demo]\nsources = [{json.dumps(url)}]\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -332,7 +339,7 @@ def test_link_git_sources_optional_and_remote_declarations(tmp_path: Path, fake_
 
     # Optional missing git source is skipped when offline; strict missing fails.
     config.write_text(
-        f'[skillsets.demo]\nsources = ["./skills", {{ path = "file://{tmp_path / "missing"}", optional = true }}]\n',
+        f'[skillsets.demo]\nsources = ["./skills", {{ path = {json.dumps(missing_url)}, optional = true }}]\n',
         encoding="utf-8",
         newline="\n",
     )
@@ -341,7 +348,7 @@ def test_link_git_sources_optional_and_remote_declarations(tmp_path: Path, fake_
     assert skipped[0].linked == ("local",)
 
     config.write_text(
-        f'[skillsets.demo]\nsources = [{{ path = "file://{tmp_path / "missing"}" }}]\n',
+        f"[skillsets.demo]\nsources = [{{ path = {json.dumps(missing_url)} }}]\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -350,7 +357,7 @@ def test_link_git_sources_optional_and_remote_declarations(tmp_path: Path, fake_
 
     # A locked source with a wrong entry is left alone and fails resolution.
     lock = tmp_path / "locked.toml"
-    source = f"file://{repo}"
+    source = url
     stale = LockEntry(url="https://example.invalid/other.git", ref="", commit="a" * 40, checksum=None)
     write_lock(cache_root, {source: stale}, path=lock)
     config.write_text('[skillsets.demo]\nsources = ["./skills/local"]\n', encoding="utf-8", newline="\n")
@@ -365,7 +372,7 @@ def test_link_git_sources_optional_and_remote_declarations(tmp_path: Path, fake_
     )
     assert linked[0].unchanged == ("local",)
 
-    config.write_text(f'[skillsets.demo]\nsources = ["file://{repo}"]\n', encoding="utf-8", newline="\n")
+    config.write_text(f"[skillsets.demo]\nsources = [{json.dumps(url)}]\n", encoding="utf-8", newline="\n")
     with pytest.raises(CatalogError):
         link(config, lock=lock, locked=True, cwd=tmp_path, home=fake_home, cache_root=cache_root)
 
@@ -401,7 +408,7 @@ def test_link_remote_config_entry_and_trust_denial(tmp_path: Path, fake_home: Pa
             "skills/one/SKILL.md": "---\nname: one\ndescription: One.\n---\n# One\n",
         },
     )
-    url = f"file://{repo}"
+    url = repo.as_uri()
     cache_root = tmp_path / "cache"
 
     with pytest.raises(ConfigError, match="is not trusted"):
@@ -515,6 +522,7 @@ def test_link_covers_manifest_validation_errors(tmp_path: Path) -> None:
     path.rmdir()
 
 
+@pytest.mark.usefixtures("posix_link_mode")
 def test_link_unlink_drops_missing_keeps_modified_and_cleans(tmp_path: Path, fake_home: Path) -> None:
     write_skill(tmp_path, "skills/one")
     write_skill(tmp_path, "skills/two")
@@ -609,6 +617,7 @@ def test_link_reports_missing_directory_from_resolution(tmp_path: Path) -> None:
         catalog.filter_skill_entries(entries, source)
 
 
+@pytest.mark.usefixtures("posix_link_mode")
 def test_link_direct_source_stack_and_git_exclude(tmp_path: Path, fake_home: Path) -> None:
     repo = tmp_path / "repo"
     porcelain.init(str(repo))

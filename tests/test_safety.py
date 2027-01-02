@@ -60,6 +60,8 @@ def test_protect_and_thaw_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     link = root / "link"
     link.write_text("link body", encoding="utf-8")
 
+    original_name = cache.os.name
+    monkeypatch.setattr(cache.os, "name", "posix")
     cache.protect_checkout(root)
     assert not (file.stat().st_mode & 0o200)
 
@@ -71,7 +73,6 @@ def test_protect_and_thaw_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert file.stat().st_mode & 0o200
     assert (root / ".git" / "HEAD").exists()
 
-    original_name = cache.os.name
     monkeypatch.setattr(cache.os, "name", "nt")
     file.chmod(0o400)
     cache.protect_checkout(root)
