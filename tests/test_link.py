@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -253,7 +254,12 @@ def test_link_target_options_and_global_default(tmp_path: Path, fake_home: Path)
     assert len(blocked) == 1
 
 
-def test_link_refuses_bad_targets_modes_and_sources(tmp_path: Path, fake_home: Path) -> None:
+def test_link_refuses_bad_targets_modes_and_sources(
+    tmp_path: Path,
+    fake_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    os_with_name: Callable[[str], Any],
+) -> None:
     write_skill(tmp_path, "skills/one")
     config = write_config(tmp_path)
 
@@ -268,11 +274,10 @@ def test_link_refuses_bad_targets_modes_and_sources(tmp_path: Path, fake_home: P
     with pytest.raises(ConfigError, match="cannot be combined"):
         link(config, copy=True, symlink=True, cwd=tmp_path, home=fake_home)
 
-    with pytest.MonkeyPatch.context() as m:
-        m.setattr(link_module.os, "name", "nt")
-        assert link_module._mode(copy=False, symlink=False) == "copy"
-        with pytest.raises(ConfigError, match="not available on Windows"):
-            link_module._mode(copy=False, symlink=True)
+    monkeypatch.setattr(link_module, "os", os_with_name("nt"))
+    assert link_module._mode(copy=False, symlink=False) == "copy"
+    with pytest.raises(ConfigError, match="not available on Windows"):
+        link_module._mode(copy=False, symlink=True)
 
 
 def test_link_lock_offline_trust_and_remote_entries(tmp_path: Path, fake_home: Path) -> None:

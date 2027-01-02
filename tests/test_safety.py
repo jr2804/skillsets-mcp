@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +52,11 @@ def test_is_offline_from_flag_and_environment(monkeypatch: pytest.MonkeyPatch) -
     assert cache.is_offline()
 
 
-def test_protect_and_thaw_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_protect_and_thaw_checkout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    os_with_name: Callable[[str], Any],
+) -> None:
     root = tmp_path / "checkout"
     (root / ".git").mkdir(parents=True)
     (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
@@ -60,8 +65,7 @@ def test_protect_and_thaw_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     link = root / "link"
     link.write_text("link body", encoding="utf-8")
 
-    original_name = cache.os.name
-    monkeypatch.setattr(cache.os, "name", "posix")
+    monkeypatch.setattr(cache, "os", os_with_name("posix"))
     cache.protect_checkout(root)
     assert not (file.stat().st_mode & 0o200)
 
@@ -73,11 +77,10 @@ def test_protect_and_thaw_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert file.stat().st_mode & 0o200
     assert (root / ".git" / "HEAD").exists()
 
-    monkeypatch.setattr(cache.os, "name", "nt")
+    monkeypatch.setattr(cache, "os", os_with_name("nt"))
     file.chmod(0o400)
     cache.protect_checkout(root)
     cache.thaw_checkout(root)
-    monkeypatch.setattr(cache.os, "name", original_name)
     assert not (file.stat().st_mode & 0o200)
     file.chmod(0o600)
 

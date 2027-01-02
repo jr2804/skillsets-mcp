@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,6 +23,16 @@ Body of {name}.
 """
 
 
+class _OsWithName:
+    """An ``os`` proxy overriding only ``name``; Python 3.14's pathlib reads ``os.name``."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __getattr__(self, attribute: str) -> Any:
+        return getattr(os, attribute)
+
+
 @pytest.fixture
 def make_config(tmp_path: Path) -> Callable[..., Path]:
     """Write a configuration file into a conf.d directory below `tmp_path`."""
@@ -36,14 +48,20 @@ def make_config(tmp_path: Path) -> Callable[..., Path]:
 
 
 @pytest.fixture
-def posix_link_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+def posix_link_mode(monkeypatch: pytest.MonkeyPatch, os_with_name: Callable[[str], Any]) -> None:
     """Force symlink mode for link tests on every platform.
 
     The default stays copy on Windows (see ``link._mode``); tests that exercise
     symlink behaviour opt in here. Creating symlinks on Windows requires the
     privileges available on CI runners, which other link tests already use.
     """
-    monkeypatch.setattr(link_module.os, "name", "posix")
+    monkeypatch.setattr(link_module, "os", os_with_name("posix"))
+
+
+@pytest.fixture
+def os_with_name() -> Callable[[str], Any]:
+    """Build an ``os`` proxy with a chosen ``name`` for platform-branch tests."""
+    return _OsWithName
 
 
 @pytest.fixture
