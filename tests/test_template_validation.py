@@ -73,3 +73,25 @@ def test_mise_runs_the_suite() -> None:
 def test_example_configuration_ships() -> None:
     for name in ("basic", "composed"):
         assert (ROOT / "examples" / f"{name}.toml").is_file()
+
+
+def test_dev_features_use_toml_manifests_and_skillsets() -> None:
+    """The template's 2027.01.3 convention replaced the CSV skills and feature lists."""
+    config = ROOT / ".config"
+    answers = (ROOT / ".copier-answers.yml").read_text(encoding="utf-8")
+
+    assert not (config / "mise" / "data" / "skills.csv").exists()
+    assert not (config / "mise" / "data" / "dev-features.csv").exists()
+    assert "feature_groups: coding,docs,tracking" in answers
+    for group in ("docs", "tracking"):
+        assert (config / "mise" / "dev-features" / f"{group}.toml").is_file()
+    for group, source in (
+        ("coding", "gh:jr2804/python-skills"),
+        ("docs", "gh:jr2804/documentation-skills"),
+    ):
+        path = config / "skillsets" / "conf.d" / f"{group}.toml"
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        assert data["skillsets"][group]["sources"] == [source]
+    assert (config / "skillsets" / "conf.d" / "tracking.toml").is_file()
+    tracking = tomllib.loads((config / "mise" / "dev-features" / "tracking.toml").read_text(encoding="utf-8"))
+    assert "github:gastownhall/beads" in tracking["tools"]

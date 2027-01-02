@@ -1,5 +1,5 @@
 # Changes here will be overwritten by Copier
-_commit: 2026.11.3
+_commit: 2027.01.3
 _src_path: https://codeberg.org/jr2804/copier-uv-plus.git
 project_title: Skillsets MCP
 project_slug: skillsets-mcp
@@ -21,4 +21,4 @@ include_format_tasks: True
 include_lint_tasks: True
 include_quality_tasks: True
 include_mcp_tasks: True
-feature_groups: tracking
+feature_groups: coding,docs,tracking

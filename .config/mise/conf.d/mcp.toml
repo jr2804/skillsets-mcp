@@ -1,8 +1,8 @@
 [tasks.add-mcp-servers]
-description = "Install dev-feature tools and register MCP servers (driven by data/dev-features.csv)"
+description = "Install dev-feature tools and register MCP servers and skillsets (driven by .config/mise/dev-features/*.toml and .config/skillsets/conf.d)"
 depends = ["dev"]
 usage = '''
-arg "<ai_agent>" help="AI assistant: claude, gemini, copilot, opencode, ... (see https://github.com/neondatabase/add-mcp)"
+arg "<ai_agent>" var=#true help="AI assistants: claude-code, codex, opencode, pi, ... (see https://github.com/neondatabase/add-mcp)"
 '''
-run = "uv run .config/mise/scripts/install_dev_features.py add-mcp-servers {{usage.ai_agent}}"
+run = "uv run .config/mise/scripts/install_dev_features.py add-mcp-servers {{ usage.ai_agent | join(sep=' ') }}"
 

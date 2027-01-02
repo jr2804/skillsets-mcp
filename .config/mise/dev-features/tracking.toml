@@ -1,0 +1,14 @@
+# Dev features "tracking" — issue tracking.
+#
+# `mise run add-mcp-servers <agent> [<agent> ...]` reads this file: [tools]
+# entries are pinned into gitignored mise.local.toml via `mise use --env local`,
+# and each [_.mcp.<name>] server is registered with the selected AI assistant.
+# Add or remove entries, then re-run the task.
+
+[tools]
+"github:gastownhall/beads" = "latest"
+"github:dolthub/dolt" = "latest"
+"pypi:beads-mcp" = { version = "latest", uvx_args = "-p 3.13" }
+
+[_.mcp.beads]
+command = "mise x --command beads-mcp"

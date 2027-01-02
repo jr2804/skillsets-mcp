@@ -256,6 +256,7 @@ skillset release-notes — 1 skills
 
 $ skillsets-mcp serve
 serving 1 skills for skillset release-notes over stdio
+
 ```
 
 A local path needs no sync. Point the source at `./skills` instead and the directory
@@ -903,10 +904,20 @@ mise all        # test + lint + typecheck + spell + format + format-md + docs
 A focused run needs `--no-cov` — the coverage gate fails below 100 % on a partial suite:
 
 ```bash
+```bash
 uv run pytest --no-cov tests/test_catalog.py
 ```
 
 Pre-commit hooks:
+
+```bash
+pre-commit install
+pre-commit run --all-files
+```
+
+Dev features: `mise run add-mcp-servers <agent>` registers the tools and MCP
+servers declared in `.config/mise/dev-features/*.toml` and serves the agent
+skillsets declared in `.config/skillsets/conf.d/*.toml`.
 
 ```bash
 pre-commit install
@@ -951,6 +962,7 @@ skillsets-mcp/
 ├── pyproject.toml              # uv + hatch + pytest config
 ├── ruff.toml                   # Linter + formatter config
 ├── ty.toml                     # Type checker config
+├── TOOLS.md                    # Tool usage notes
 └── README.md
 ```
 

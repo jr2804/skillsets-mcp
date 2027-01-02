@@ -46,8 +46,9 @@ nul
 /tmp
 /temp
 
-# Skills lock file
-skills-lock.json
+# Copier answers (regenerated on update)
+.copier-answers.yml
+
 
 # Local tool / MCP / coding assistant directories
 .repowise/
@@ -80,7 +81,7 @@ mcporter.json
 # Implementation plans — mutable working artifacts, never committed
 /.agents/plans/
 
-# custom/local/misc. files
+# Local mise tool pins (for example node/bun) and dev-feature tools
 mise.local.toml
 release-notes.md
 

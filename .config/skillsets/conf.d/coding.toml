@@ -1,0 +1,10 @@
+# Skillset "coding" — Python coding skills.
+#
+# skillsets-mcp serves this file; nothing is installed into the project.
+# `mise run add-mcp-servers <agent> [<agent> ...]` registers one MCP server
+# per skillset in this directory.
+
+[skillsets.coding]
+title = "Coding"
+description = "Coding skills from jr2804/python-skills."
+sources = ["gh:jr2804/python-skills"]

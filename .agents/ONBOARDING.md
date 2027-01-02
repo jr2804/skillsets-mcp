@@ -90,8 +90,9 @@ them.
 ## Issue tracker (beads)
 
 Issues live in an embedded Dolt database under `.beads/` (prefix `sdo`); drive it
-with `bd`. `bd` and `dolt` are mise tools (`.config/mise/config.toml`); never run
-the raw `dolt` CLI against the database — it corrupts bd's journal. Sync rides
+with `bd`. `bd` and `dolt` are dev-feature tools declared in
+`.config/mise/dev-features/tracking.toml` and pinned in gitignored `mise.local.toml`;
+never run the raw `dolt` CLI against the database — it corrupts bd's journal. Sync rides
 this repo's own origin as the Dolt remote: the data lives on the dedicated ref
 `refs/dolt/data` (plus the helper ref `refs/heads/__dolt_remote_info__`) beside
 the code branches; `bd dolt pull` / `bd dolt push`. This repo is PUBLIC, so
@@ -108,15 +109,13 @@ Details: `.beads/README.md`.
 
 ## Available tools
 
-MCP dev-features are enabled with `feature_groups: tracking` only — the CSVs
-in `.config/mise/data/` carry all rows, with `enabled=1` on the tracking tools
-(beads, dolt, beads-mcp). Nothing extra is installed until you run the
-installers:
-
-- `mise run add-skills` — installs the agent skills named in the CSVs
-- `mise run add-mcp-servers <agent>` — pins enabled tools into
-  `mise.local.toml` (gitignored) and registers MCP servers for `<agent>`
-  (e.g. `opencode`)
-
-⚠️ Both tasks reconcile: rows with `enabled=0` are actively removed, including
-manual installs that match a CSV row.
+MCP dev-features are enabled with `feature_groups: coding,docs,tracking` (or the
+answer recorded in `.copier-answers.yml`). Tools and MCP servers are declared in
+static manifests under `.config/mise/dev-features/`; agent skills are served over
+MCP from the skillset files in `.config/skillsets/conf.d/` — nothing is copied
+into the project and there is no `skills.csv`. Run
+`mise run add-mcp-servers <agent>` to pin manifest tools into `mise.local.toml`
+(gitignored), register the MCP servers and register one `skillsets-<group>` MCP
+server per skillset. It is add-only: removed entries stay registered until you
+clean them up explicitly with `mise uninstall --all <tool>` or
+`bun x add-mcp remove <name> -a <agent> -y`.

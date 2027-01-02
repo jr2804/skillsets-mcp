@@ -6,7 +6,10 @@
 # Global configuration options
 [global]
 # List of rules to disable (uncomment and modify as needed)
-disable = ["MD033"]
+# MD013 (line length) is off on purpose: rendered Markdown reflows (README,
+# docs sites), so a hard wrap limit adds churn without benefit. Re-enable it
+# if your project hard-wraps prose.
+disable = ["MD013", "MD033"]
 
 # List of rules to enable exclusively (replaces defaults; only these rules will run)
 # enable = ["MD001", "MD003", "MD004"]
@@ -37,6 +40,7 @@ exclude = [
 # respect-gitignore = true
 
 # Maximum allowed line length (default: 80)
+# Only enforced if MD013 is re-enabled; rumdl fmt never wraps lines otherwise.
 line-length = 160
 
 # Markdown flavor/dialect (default: "standard")

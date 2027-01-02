@@ -36,11 +36,14 @@ Kept compact — agents hallucinate less when they know where definitions live.
 | Linter/formatter       | `ruff.toml`                                                     | Ruff rule selection, line length                |
 | Type checker           | `ty.toml`                                                       | ty strictness                                   |
 | Markdown linter        | `.config/rumdl.toml`                                            | `line-length`, `flavor`, disabled rules         |
+| Tool guidance          | `TOOLS.md`                                                      | Preferred diff tool for supported files         |
 | mise tasks             | `.config/mise/config.toml` + `.config/mise/conf.d/*.toml`       | `[tasks.dev]`, `[tasks.test]`, ...              |
 | Copier answers         | `.copier-answers.yml`                                           | Template version + answers (regenerated)        |
 | Pre-commit config      | `.pre-commit-config.yaml`                                       | Hook list                                       |
 | README banner          | `assets/readme/banner.png`                                     | 1680×360 PNG, referenced from the README header |
-| Dev-feature installers | `.config/mise/data/*.csv` + `scripts/install_dev_features.py`   | `add-skills`, `add-mcp-servers <agent>`         |
+| MCP server config      | `.config/mise/conf.d/mcp.toml`                                  | `[tasks.add-mcp-servers]`                       |
+| Dev-feature manifests  | `.config/mise/dev-features/<group>.toml`                         | `[tools]` specs + `[_.mcp.<name>]` with `command` |
+| Skillset files         | `.config/skillsets/conf.d/<group>.toml`                          | `[skillsets.<group>]` with `sources`            |
 
 ## Skill sources (external, not in this repo)
 

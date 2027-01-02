@@ -1,0 +1,10 @@
+# Skillset "docs" — documentation skills.
+#
+# skillsets-mcp serves this file; nothing is installed into the project.
+# `mise run add-mcp-servers <agent> [<agent> ...]` registers one MCP server
+# per skillset in this directory.
+
+[skillsets.docs]
+title = "Docs"
+description = "Documentation skills from jr2804/documentation-skills."
+sources = ["gh:jr2804/documentation-skills"]

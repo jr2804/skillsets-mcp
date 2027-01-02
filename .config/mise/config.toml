@@ -1,13 +1,23 @@
 # mise configuration
 # Task definitions are in conf.d/*.toml files (automatically loaded by mise)
 [tools]
-# basic frameworks that should always be available
-#node = "latest"
-bun = "latest"
+# Node.js and Bun are intentionally not activated by default: they are usually
+# available system-wide, and a second mise-managed copy duplicates them. This is
+# especially critical for the installers/downloaders npm/npx/bun/bunx, where
+# duplicate copies commonly collide on PATH. If you want mise to manage them,
+# put them in gitignored mise.local.toml or enable them globally instead:
+#   mise use -g node
+#   mise use -g bun
+# node = "latest"
+# bun = "latest"
 
-# Issue tracker (beads) with its Dolt engine (only needed for shared-server mode)
-"github:gastownhall/beads" = "latest"
-"aqua:dolthub/dolt" = "latest"
+# Dependency management
+"pypi:uv-bump" = "latest"
+
+
+# Content-aware comparison for code, images, fonts, PDFs, archives, and more
+"github:ivankovic/omnidiff" = "latest"
+
 
 # Linter/formatter/type checker tools
 "ruff" = "latest"

@@ -13,7 +13,9 @@ Contributions are welcome! Here's how you can help.
 git clone https://github.com/jr2804/skillsets-mcp.git
 cd skillsets-mcp
 
-# Install the pinned tool versions (node, bun, ruff, ty, rumdl, pyreorder, ...)
+# Install the pinned tool versions (ruff, ty, rumdl, pyreorder, ...).
+# Node.js and Bun are expected on PATH; add them to mise.local.toml or run
+# `mise use -g node` / `mise use -g bun` if you want mise to manage them.
 # then sync the dev dependencies declared in pyproject.toml.
 # (mise install is the mise command that installs the tool versions in
 # .config/mise/config.toml; it is NOT a task — `mise dev` is the task that
@@ -41,6 +43,7 @@ mise spell         # codespell
 mise typecheck     # static type check (ty)
 mise format        # ruff format + ruff check --select I + pyreorder run
 mise format-md     # rumdl over Markdown
+mise bump          # uv-bump, then uv sync -U --dev --all-extras --all-groups
 mise docs          # build the Zensical documentation
 ```
 

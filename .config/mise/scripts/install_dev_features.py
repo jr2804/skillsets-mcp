@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Install dev-feature tools, MCP servers, and skills from the CSV manifests.
+"""Install dev-feature tools, MCP servers, and skillsets.
 
-The CSVs in ``.config/mise/data/`` are the single source of truth: edit them
-(flip ``enabled`` from 0 to 1, add a row) and re-run the mise task. This script
-is what ``mise run add-mcp-servers`` and ``mise run add-skills`` invoke.
+The TOML manifests in ``.config/mise/dev-features/`` and the skillset files in
+``.config/skillsets/conf.d/`` are the single source of truth: edit them (add or
+remove tool/MCP entries, edit skillset sources) and re-run the mise task. This
+script is what ``mise run add-mcp-servers`` invokes.
 
-Rows with ``enabled=1`` are installed/registered; rows with ``enabled=0`` are
-dormant and actively removed (best-effort — removals of never-installed
-items do not fail the run). Only installation failures affect the exit code.
+Tools are pinned into gitignored ``mise.local.toml`` with
+``mise use --env local``; MCP servers are registered with ``bun x add-mcp``.
+Only installation failures affect the exit code.
+
+Each skillset gets one MCP server (``skillsets-<name>``) that serves its
+skills; nothing is copied into the project.
 """
 
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import shlex
 import subprocess
@@ -23,7 +26,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-DATA = Path(__file__).resolve().parents[1] / "data"
+FEATURES = Path(__file__).resolve().parents[1] / "dev-features"
+SKILLSETS = Path(__file__).resolve().parents[2] / "skillsets" / "conf.d"
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,90 +51,52 @@ class Command:
 
 
 @dataclass(frozen=True, slots=True)
-class SkillRef:
-    """A skill installed via ``bun x skills add``."""
+class Tool:
+    """One ``[tools]`` entry of a dev-feature manifest."""
 
-    repo: str
-    name: str = ""
-    enabled: bool = True
-
-    def install_command(self) -> Command:
-        """Build the install command; ``name`` selects one skill via ``-s``."""
-        cmd = Command(("bun", "x", "skills", "add", self.repo))
-        if self.name:
-            cmd = cmd.opt("-s", self.name)
-        return cmd.opt("-a", "universal", "-y")
-
-    def remove_command(self) -> Command:
-        """Build the best-effort removal command for a dormant skill."""
-        cmd = Command(("bun", "x", "skills", "remove", self.repo))
-        if self.name:
-            cmd = cmd.opt("-s", self.name)
-        return cmd.opt("-y")
-
-
-@dataclass(frozen=True, slots=True)
-class DevFeature:
-    """One row of ``dev-features.csv``: an optional tool, MCP server, and skill."""
-
-    category: str = ""
-    tool: str = ""
-    tool_value: str = ""
-    mcp_command: str = ""
-    mcp_name: str = ""
-    skill_repo: str = ""
-    skill: str = ""
-    enabled: bool = True
-
-    @classmethod
-    def from_row(cls, row: dict[str, str]) -> DevFeature:
-        """Build a feature from a CSV row, ignoring blank cells."""
-        strings = {field: str(row.get(field) or "").strip() for field in cls.__dataclass_fields__ if field != "enabled"}
-        return cls(enabled=row.get("enabled", "1").strip() != "0", **strings)
+    category: str
+    name: str
+    value: str | dict[str, object] = "latest"
 
     @property
-    def tool_table(self) -> dict[str, object] | None:
-        """Parse an inline TOML table in ``tool_value`` (mise tool options)."""
-        value = self.tool_value
-        if not value.startswith("{"):
-            return None
-        try:
-            return tomllib.loads(f"v = {value}")["v"]
-        except (tomllib.TOMLDecodeError, KeyError):
-            return None
+    def tool_options(self) -> dict[str, object]:
+        """mise ``--tool-option`` keys for inline-table values."""
+        return self.value if isinstance(self.value, dict) else {}
 
     @property
-    def mise_spec(self) -> str | None:
-        """mise use spec honoring ``tool_value``.
+    def mise_spec(self) -> str:
+        """mise use spec honoring ``value``.
 
-        Empty or ``latest`` -> ``tool@latest``; an inline TOML table -> bare
-        ``tool`` (its ``version``/``extras``/``uvx_args`` become
-        ``--tool-option`` flags); anything else -> ``tool@<value>``.
+        An inline TOML table -> bare ``name`` (its ``version``/``extras``/
+        ``uvx_args`` become ``--tool-option`` flags); a plain value ->
+        ``name@<value>`` (empty/``latest`` -> ``name@latest``).
         """
-        if not self.tool:
-            return None
-        value = self.tool_value
-        if value.startswith("{"):
-            return self.tool if self.tool_table is not None else f"{self.tool}@latest"
-        return f"{self.tool}@{value or 'latest'}"
+        if isinstance(self.value, dict):
+            return self.name
+        return f"{self.name}@{self.value or 'latest'}"
 
-    def mise_use_command(self, mise_env: str | None = None) -> Command | None:
+    def mise_use_command(self, mise_env: str | None = None) -> Command:
         """Build ``mise use``; inline-table values expand to ``--tool-option``."""
-        spec = self.mise_spec
-        if spec is None:
-            return None
         cmd = Command(("mise", "use"))
-        for key, value in (self.tool_table or {}).items():
+        for key, value in self.tool_options.items():
             cmd = cmd.opt("--tool-option", f"{key}={_inline_value(value)}")
-        cmd = cmd.arg(spec)
+        cmd = cmd.arg(self.mise_spec)
         if mise_env:
             cmd = cmd.opt("--env", mise_env)
         return cmd
 
-    @property
-    def skill_ref(self) -> SkillRef | None:
-        """The tool-linked skill, if the row declares one."""
-        return SkillRef(self.skill_repo, self.skill, self.enabled) if self.skill_repo else None
+
+@dataclass(frozen=True, slots=True)
+class McpServer:
+    """One ``[_.mcp.<name>]`` entry of a dev-feature manifest."""
+
+    category: str
+    name: str
+    command: str
+
+    def add_command(self, agent: str) -> Command:
+        """Build the ``add-mcp`` registration command."""
+        return Command(("bun", "x", "add-mcp", self.command)).opt("-y").opt("-a", agent).opt("-n", self.name)
 
 
 def _inline_value(value: object) -> str:
@@ -146,71 +112,74 @@ def _inline_value(value: object) -> str:
     return json.dumps(str(value))
 
 
-def _manifest_rows(name: str) -> Iterator[dict[str, str]]:
-    """Yield all manifest rows (a missing ``enabled`` column means enabled)."""
-    path = DATA / name
-    if not path.exists():
-        return
-    with path.open(newline="", encoding="utf-8") as f:
-        for raw in csv.DictReader(f):
-            yield {key: value or "" for key, value in raw.items()}
+def _manifests() -> Iterator[tuple[str, dict[str, object]]]:
+    """Yield ``(category, document)`` for every dev-feature manifest, sorted by file name."""
+    for path in sorted(FEATURES.glob("*.toml")):
+        with path.open("rb") as f:
+            yield path.stem, tomllib.load(f)
 
 
-def _features() -> list[DevFeature]:
-    """All dev-feature rows, enabled and dormant."""
-    return [DevFeature.from_row(row) for row in _manifest_rows("dev-features.csv")]
+def _table(document: dict[str, object], *keys: str) -> dict[str, object]:
+    """Walk nested tables, returning an empty dict when a level is missing."""
+    node: object = document
+    for key in keys:
+        if not isinstance(node, dict):
+            return {}
+        node = node.get(key, {})
+    return node if isinstance(node, dict) else {}
 
 
-def load_features() -> list[DevFeature]:
-    """Enabled dev-features (tools / MCP servers / tool-linked skills)."""
-    return [feature for feature in _features() if feature.enabled]
-
-
-def _skill_refs() -> list[SkillRef]:
-    """All skills — tool-linked (dev-features.csv) plus community (skills.csv)."""
-    refs = [ref for feature in _features() if (ref := feature.skill_ref)]
-    refs += [
-        SkillRef(row.get("repo", "").strip(), row.get("skill", "").strip(), row.get("enabled", "1").strip() != "0")
-        for row in _manifest_rows("skills.csv")
-        if row.get("repo", "").strip()
+def load_tools() -> list[Tool]:
+    """Tools declared in every ``[tools]`` table of the dev-feature manifests."""
+    return [
+        Tool(
+            category=category,
+            name=str(name),
+            value=value if isinstance(value, str | dict) else str(value),
+        )
+        for category, document in _manifests()
+        for name, value in _table(document, "tools").items()
     ]
-    return refs
 
 
-def load_skills() -> list[SkillRef]:
-    """Enabled skills: tool-linked (dev-features.csv) plus community (skills.csv)."""
-    return [ref for ref in _skill_refs() if ref.enabled]
+def load_mcp_servers() -> list[McpServer]:
+    """MCP servers declared in every ``[_.mcp.<name>]`` table of the manifests."""
+    servers: list[McpServer] = []
+    for category, document in _manifests():
+        for name, config in _table(document, "_", "mcp").items():
+            command = config.get("command", "") if isinstance(config, dict) else ""
+            if command:
+                servers.append(McpServer(category=category, name=str(name), command=str(command)))
+    return servers
+
+
+def skillsets() -> list[str]:
+    """Names of the skillsets declared in ``.config/skillsets/conf.d/``, sorted."""
+    names: set[str] = set()
+    for path in sorted(SKILLSETS.glob("*.toml")):
+        with path.open("rb") as f:
+            names.update(tomllib.load(f).get("skillsets", {}))
+    return sorted(names)
 
 
 def add_mcp_servers(agent: str, mise_env: str | None = None) -> int:
-    """Install enabled tools/MCP servers; best-effort remove dormant ones."""
+    """Pin declared tools and register declared MCP servers."""
     failures = 0
-    for feature in _features():
-        if not feature.enabled:
-            if feature.tool:
-                # ``mise uninstall`` — never ``mise remove``/``unuse``: unuse's prune
-                # step screens every tracked config on the system (1000+ files,
-                # 10-15 min on config-heavy machines) before deciding what to
-                # delete. Uninstall only removes installed versions — no scan.
-                Command(("mise", "uninstall", "--all", feature.tool)).run()
-            if feature.mcp_name:
-                Command(("bun", "x", "add-mcp", "remove", feature.mcp_name)).opt("-a", agent).opt("-y").run()
-            continue
-        if cmd := feature.mise_use_command(mise_env):
-            failures += not cmd.run()
-        if feature.mcp_command and feature.mcp_name:
-            failures += not Command(("bun", "x", "add-mcp", feature.mcp_command)).opt("-y").opt("-a", agent).opt("-n", feature.mcp_name).run()
+    for tool in load_tools():
+        failures += not tool.mise_use_command(mise_env).run()
+    for server in load_mcp_servers():
+        failures += not server.add_command(agent).run()
     return failures
 
 
-def add_skills() -> int:
-    """Install enabled skills; best-effort remove dormant ones."""
+def add_skillsets(agent: str) -> int:
+    """Register one MCP server (``skillsets-<name>``) per declared skillset."""
     failures = 0
-    for ref in _skill_refs():
-        if ref.enabled:
-            failures += not ref.install_command().run()
-        else:
-            ref.remove_command().run()
+    for name in skillsets():
+        # ``--config`` names the project's skillset directory outright: plain
+        # discovery would depend on where the assistant starts the server.
+        serve = Command(("uvx", "skillsets-mcp", "serve", "--config", ".config/skillsets", "--skillset", name))
+        failures += not Command(("bun", "x", "add-mcp", shlex.join(serve.argv))).opt("-y").opt("-a", agent).opt("-n", f"skillsets-{name}").run()
     return failures
 
 
@@ -218,12 +187,15 @@ def main(argv: list[str] | None = None) -> int:
     """Dispatch a subcommand; return a nonzero exit code if anything failed."""
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    mcp = sub.add_parser("add-mcp-servers", help="install dev-feature tools and register MCP servers")
-    mcp.add_argument("ai_agent", help="target assistant: claude, gemini, copilot, opencode, ...")
-    sub.add_parser("add-skills", help="install agent skills")
+    mcp = sub.add_parser("add-mcp-servers", help="install dev-feature tools and register MCP servers and skillsets")
+    mcp.add_argument("ai_agent", nargs="+", help="target assistant(s): claude-code, codex, opencode, ...")
     args = parser.parse_args(argv)
 
-    failures = add_mcp_servers(args.ai_agent, mise_env="local") if args.command == "add-mcp-servers" else add_skills()
+    failures = 0
+    if args.command == "add-mcp-servers":
+        for agent in args.ai_agent:
+            failures += add_mcp_servers(agent, mise_env="local")
+            failures += add_skillsets(agent)
     if failures:
         print(f"{failures} command(s) failed", file=sys.stderr)
         return 1
